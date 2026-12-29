@@ -57,6 +57,7 @@ Claude asks with Allow / No before it sends something to people, pays, or delete
 | `scale` | `0` | size of the overlay, 0 = automatic |
 | `show_in_recordings` | `false` | `true` lets screenshots and recordings see the overlay; Claude's own screenshots then contain it too |
 | `learn` | `true` | `false` stops it from looking back at mistakes |
+| `keep_listening` | `true` | `false` turns the microphone off after each request |
 | `voice_model` | `small.en` | local Whisper model, audio never leaves the PC |
 
 Change one with `dive set KEY VALUE`; the hotkey and scale need a restart (`dive quit`).
@@ -76,6 +77,35 @@ Change one with `dive set KEY VALUE`; the hotkey and scale need a restart (`dive
 ## Limits
 
 Main monitor only. Claude needs about a second per reply; a reflex covers quick reactions, but only to colours and movement, so it does not play a shooter or a platformer for you. Windows blocks control of apps running as administrator unless Updraft also runs as administrator. Voice needs Python with `faster-whisper`; the graphics card is used when NVIDIA's cuBLAS and cuDNN files are there, for example from PyTorch.
+
+## Linux
+
+For X11 desktops with compositing on (developed on XFCE). Wayland sessions are not supported.
+
+Build (Debian, Devuan, Ubuntu):
+
+    sudo apt install build-essential libgtk-3-dev at-spi2-core
+    cargo build --release
+
+Sign Claude Code in once (run `claude`, then `/login`), then start `target/release/Updraft`. The command line client is `target/release/dive`, and Claude Code can use it with:
+
+    claude mcp add --scope user updraft -- /path/to/Updraft/target/release/dive mcp
+
+Optional: `tesseract-ocr` for reading on-screen text, and `wpctl` or `pactl` for volume.
+
+Voice (a graphics card is not needed; on the processor `base.en` answers sooner than the default `small.en`):
+
+    sudo apt install python3-venv libportaudio2
+    python3 -m venv .venv
+    .venv/bin/pip install faster-whisper sounddevice
+
+What differs from Windows:
+
+- Buttons and fields come from AT-SPI accessibility data. Chromium and Electron apps that were already running need `--force-renderer-accessibility`; apps Updraft starts itself get `ACCESSIBILITY_ENABLED=1`.
+- `run` uses bash instead of PowerShell.
+- The overlay is drawn on the CPU, and the frosted glass is a solid warm pill.
+- X11 cannot hide a window from capture, so your own screenshots and recordings show the overlay.
+- The scripts in `tests/bench` drive Windows only.
 
 ## Build and test
 

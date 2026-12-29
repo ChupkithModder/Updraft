@@ -4,11 +4,22 @@ use crate::script::HELP;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
+/// The action language, with the shell this system has.
+fn help() -> String {
+    if cfg!(windows) {
+        HELP.to_string()
+    } else {
+        HELP.replace("run POWERSHELL    ", "run BASH          ").replace("C:\\path\\file", "/path/to/file")
+    }
+}
+
 pub fn tools() -> Value {
+    let help = help();
     let act = format!(
-        "Control this Windows PC. Runs a script of actions natively at full speed, then returns the screen: a list of elements with numbers and a screenshot ({} px wide). \
-Write the WHOLE flow you can predict in one script; one call with ten lines is many times faster than ten calls. Prefer labels over coordinates.\n\n{HELP}",
-        crate::engine::SHOT_W
+        "Control this {os} PC. Runs a script of actions natively at full speed, then returns the screen: a list of elements with numbers and a screenshot ({} px wide). \
+Write the WHOLE flow you can predict in one script; one call with ten lines is many times faster than ten calls. Prefer labels over coordinates.\n\n{help}",
+        crate::engine::SHOT_W,
+        os = if cfg!(windows) { "Windows" } else { "Linux" }
     );
     json!([
         {
@@ -75,7 +86,7 @@ pub fn serve() {
                 "protocolVersion": m["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "updraft", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "Updraft lets you see and control the user's Windows desktop, with your own glowing cursor and on-screen notes. Use act for anything in a desktop app or the browser. Start each script with a short `say` line. Before sending a message, buying, or deleting for good, put an `ask` line in front of it. To explain something on screen, use note, circle and point rather than long replies."
+                "instructions": "Updraft lets you see and control the user's desktop, with your own glowing cursor and on-screen notes. Use act for anything in a desktop app or the browser. Start each script with a short `say` line. Before sending a message, buying, or deleting for good, put an `ask` line in front of it. To explain something on screen, use note, circle and point rather than long replies."
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tools() })),

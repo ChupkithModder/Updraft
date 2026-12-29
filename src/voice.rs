@@ -126,12 +126,19 @@ impl Voice {
     }
 
     fn spawn(&self) -> std::io::Result<(Child, ChildStdin)> {
+        #[cfg(windows)]
         use std::os::windows::process::CommandExt;
         let py = config::text("voice_python");
         let mut c = if py.is_empty() {
-            let mut c = Command::new("py");
-            c.arg("-3");
-            c
+            if cfg!(windows) {
+                let mut c = Command::new("py");
+                c.arg("-3");
+                c
+            } else {
+                // A venv beside the project is the easy way to install faster-whisper on Linux.
+                let venv = config::home().join(".venv/bin/python3");
+                Command::new(if venv.is_file() { venv } else { "python3".into() })
+            }
         } else {
             Command::new(py)
         };
@@ -139,7 +146,10 @@ impl Voice {
         if let Ok(w) = std::env::var("UPDRAFT_VOICE_WAV") {
             c.args(["--wav", &w]);
         }
-        let mut ch = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000).spawn()?;
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        c.creation_flags(0x0800_0000);
+        let mut ch = c.spawn()?;
         let id = ch.id();
         let i = ch.stdin.take().unwrap();
         let o = ch.stdout.take().unwrap();
@@ -194,7 +204,11 @@ impl Voice {
                     } else {
                         log(format!("voice: heard {} characters, sent {} s after the last word", t.chars().count(), v["after"]));
                         me.heard(t, v["joined"].as_bool() == Some(true));
-                        me.hints();
+                        if config::flag("keep_listening") {
+                            me.hints();
+                        } else {
+                            me.end();
+                        }
                     }
                 }
             }

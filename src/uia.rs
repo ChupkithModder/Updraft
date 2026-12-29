@@ -9,6 +9,9 @@ use windows::Win32::System::Variant::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// A window.
+pub type Win = HWND;
+
 #[derive(Clone)]
 pub struct Elem {
     pub id: u32,
