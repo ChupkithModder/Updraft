@@ -21,6 +21,15 @@ You can talk or type to it while it works:
 - "open the calculator" or another quick job is done on the side, then it returns to the window it was working in
 - "when you're done, open Spotify" waits its turn
 - "forget that, ..." drops the job; "stop" stops it
+- when it asks Allow / No, you can say yes or no
+
+In a feed of videos (TikTok, Shorts, Reels), "scroll" goes to the next one at once.
+
+## Long jobs
+
+For anything longer Claude writes a plan, ticks the steps off, and jots down what it will need later. When the conversation gets long it moves to a fresh one in the middle of the job and carries on from the plan, so a long job stays as quick at the end as it was at the start. It does not call a job finished while a step is still open.
+
+"Wait until the download is done" or "tell me when they reply" works for anything that can be seen: a small, cheap model watches the screen, and looks again as soon as something on it changes.
 
 ## Mistakes
 
@@ -31,6 +40,8 @@ Say "right-click drag" for drags with the right button, such as drawing arrows o
 ## Games
 
 For anything too quick for a reply, Claude hands over to a reflex: click whatever has this colour, press a key when something reaches a line, follow a target. Those react in 10 to 25 ms and stop when you press Esc twice, move the mouse, or another window comes up. They are for single-player and practice games; Claude is told not to use them against real people online.
+
+Ask it to playtest a game or an app and it plays with timed key presses, watches short films of what happens, and collects what it finds in a report with a picture for each finding (`playtests/`). It repeats a problem before it reports it, and corrects a finding that turns out to be something else.
 
 Claude asks with Allow / No before it sends something to people, pays, or deletes for good. It never types passwords.
 
@@ -65,12 +76,13 @@ Change one with `dive set KEY VALUE`; the hotkey and scale need a restart (`dive
 ## How it is fast
 
 - Plain requests such as "open Chrome", "make a new tab", "go to youtube.com", "volume 30", "what time is it" or "open Chrome and go to YouTube" run on the spot without asking Claude (`src/quick.rs`). Anything not matched exactly goes to Claude.
-- The screen is mirrored on the GPU while a task runs, so a look costs about 20 ms and waits end the moment the picture settles.
+- The screen is mirrored on the GPU while a task runs, so a look costs about 20 ms.
+- After each action it watches what changes. What moves by itself, such as a video, an animated wallpaper or a running game, does not count; a loading wheel in the page or the tab does. So it goes on about 0.2 s after a page is done, and does not go on while one is still loading.
 - If Windows' screen feed goes silent while the screen is changing, plain grabs take over until it recovers.
 - Buttons and fields come from Windows accessibility data with exact positions; on-screen text recognition and plain sight fill the gaps.
 - Claude writes a whole flow as a short script, and each line runs while the next is still being written.
 - Routine steps run at low effort. When a task turns on judgement, Claude writes `careful` and the rest of that task runs at a higher thinking level (`careful deep` when you ask it to take its time).
-- Claude waits for a change (`wait change`, `wait turn`) instead of for a number of seconds.
+- Claude waits for a change (`wait change`, `wait turn`, `wait until`) instead of for a number of seconds.
 - One Claude Code process stays warm between tasks, and a long conversation is swapped for a fresh one while nothing is going on.
 - Speech is written out on the graphics card while you are still pausing, so a request goes off about 0.4 s after your last word (about 1.3 s without a suitable card). It waits longer when you stop in the middle of a sentence, and takes the request back when you go on talking.
 
@@ -106,6 +118,7 @@ What differs from Windows:
 - The overlay is drawn on the CPU, and the frosted glass is a solid warm pill.
 - X11 cannot hide a window from capture, so your own screenshots and recordings show the overlay.
 - The scripts in `tests/bench` drive Windows only.
+- Long jobs, playtesting and the new way of waiting were written on Windows. On Linux they have been type-checked, not run.
 
 ## Build and test
 
@@ -120,5 +133,8 @@ What differs from Windows:
     py tests/bench/side.py WORKDIR                  # interruptions in the middle of a job
     py tests/bench/learn.py WORKDIR                 # one mistake, then right the next time
     py tests/bench/edges.py WORKDIR                 # giving way to the person
+    py tests/bench/waits.py WORKDIR                 # notices when a page is done, also on a screen that never rests
+    py tests/bench/deaf.py WORKDIR                  # the same while Windows' screen feed is silent (UPDRAFT_DEAF=1)
+    py tests/bench/more.py WORKDIR                  # links, feeds, notes, a long job, playtesting
 
 `cargo build --release --bin Updraft` rebuilds only the app and leaves `dive.exe` as it is. Set `UPDRAFT_LESSONS` to another file while testing, so that nothing ends up in your own `lessons.md`.

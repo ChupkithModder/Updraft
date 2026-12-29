@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>Updraft bench waits</title>
+<style>body{margin:0;overflow:hidden;font:20px Segoe UI;background:#fff}canvas{position:fixed;inset:0;z-index:-1}
+#m{position:absolute;left:380px;top:180px;width:440px}button{display:block;width:440px;height:52px;margin:0 0 14px;font:20px Segoe UI;border:2px solid #333;border-radius:8px;background:#f4f1e6}
+.s{width:44px;height:44px;border:5px solid #ccc;border-top-color:#333;border-radius:50%;animation:r .8s linear infinite;margin:40px auto}@keyframes r{to{transform:rotate(1turn)}}</style>
+<canvas id="c"></canvas><div id="m"></div>
+<script>
+const q=location.search.slice(1),lively=q!='still',c=document.getElementById('c'),g=c.getContext('2d'),m=document.getElementById('m');let game=false;
+function size(){c.width=innerWidth;c.height=innerHeight}size();onresize=size;
+function sky(t){g.fillStyle=game?'#203':'#7db4e6';g.fillRect(0,0,c.width,c.height);
+ if(game){for(let i=0;i<90;i++){g.fillStyle=`hsl(${i*37},70%,60%)`;g.fillRect((i*173+t*.4*(1+i%3))%c.width,(i*97+Math.sin(t/300+i)*60)%c.height,46,46)}}
+ else{g.fillStyle='#fff';for(let i=0;i<14;i++){const x=(i*190+t*.05*(1+i%3))%(c.width+300)-150,y=40+(i*83)%(c.height*.7);g.beginPath();g.ellipse(x,y,90,30,0,0,7);g.ellipse(x+40,y-18,50,30,0,0,7);g.fill()}
+  g.fillStyle='#4b8b3b';for(let x=0;x<c.width;x+=8){const h=90+30*Math.sin((x+t*.03)/70);g.fillRect(x,c.height-h,8,h)}}
+ requestAnimationFrame(sky)}
+if(lively)requestAnimationFrame(sky);
+let log=[];function post(o){log.push({...o,at:Date.now()});fetch('/state',{method:'POST',body:JSON.stringify({log})})}
+const KINDS=['Now','Fade','Slow','Load','Tick','Dead','Game'];let page=0;
+function menu(html){m.innerHTML=html}
+function items(){page++;return `<h2 style="margin:0 0 14px;color:hsl(${page*70},60%,35%)">Menu ${page} ${'abcdefg'.repeat(page%4)}</h2>`+KINDS.map((_,i)=>KINDS[(i+page*3)%KINDS.length]).map(k=>`<button onclick="go('${k}',this)">${k}</button>`).join('')}
+function shown(k){requestAnimationFrame(()=>requestAnimationFrame(()=>post({k,done:1})))}
+function go(k,b){post({k,click:1});
+ if(k=='Now'){menu(items());shown(k)}
+ if(k=='Fade'){m.style.transition='opacity .25s';m.style.opacity=0;setTimeout(()=>{menu(items());m.style.opacity=1;setTimeout(()=>shown(k),260)},260)}
+ if(k=='Slow'){setTimeout(()=>{menu(items());shown(k)},380)}
+ if(k=='Load'){menu('<div class=s></div>');setTimeout(()=>{menu(items());shown(k)},1600)}
+ if(k=='Tick'){b.style.background=b.style.background?'':'#f0b090';b.textContent=b.textContent=='Tick'?'Tick x':'Tick';shown(k)}
+ if(k=='Dead'){post({k,done:1})}
+ if(k=='Game'){game=true;menu('');shown(k);setTimeout(()=>{game=false;menu(items())},2600)}}
+menu(items());post({k:'open'});
+</script>

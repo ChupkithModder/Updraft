@@ -1,5 +1,6 @@
 use crate::capture::Frame;
 use crate::util::*;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -70,19 +71,39 @@ pub fn pid_of(h: HWND) -> u32 {
     p
 }
 
-pub fn exe_of(h: HWND) -> String {
+/// Full path of the program a window belongs to.
+pub fn path_of(h: HWND) -> String {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid_of(h)) else { return String::new() };
-        let mut b = [0u16; 520];
+        let mut b = [0u16; 1040];
         let mut n = b.len() as u32;
         let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
         let _ = CloseHandle(p);
-        if r.is_err() {
-            return String::new();
-        }
-        let s = String::from_utf16_lossy(&b[..n as usize]);
-        s.rsplit('\\').next().unwrap_or("").to_string()
+        if r.is_ok() { String::from_utf16_lossy(&b[..n as usize]) } else { String::new() }
     }
+}
+
+pub fn exists(h: HWND) -> bool {
+    unsafe { IsWindow(Some(h)) }.as_bool()
+}
+
+/// The window this one was opened from, for a dialog.
+pub fn owner_of(h: HWND) -> Option<HWND> {
+    unsafe { GetWindow(h, GW_OWNER) }.ok()
+}
+
+/// Has it stopped answering?
+pub fn hung(h: HWND) -> bool {
+    unsafe { IsHungAppWindow(h) }.as_bool()
+}
+
+/// How much larger than normal things are drawn in this window.
+pub fn dpi_of(h: HWND) -> f32 {
+    unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96) as f32 / 96.0
+}
+
+pub fn exe_of(h: HWND) -> String {
+    path_of(h).rsplit('\\').next().unwrap_or("").to_string()
 }
 
 fn cloaked(h: HWND) -> bool {
@@ -309,6 +330,18 @@ impl Uia {
             e.id = i as u32 + 1;
         }
         out
+    }
+
+    /// The same, from a browser that may have to be woken first: they only start sharing what is on a page once somebody
+    /// asks, so the first answer can come back without it.
+    pub fn snapshot_awake(&self, max: usize) -> Vec<Elem> {
+        let t = Instant::now();
+        let mut v = self.snapshot(max);
+        while t.elapsed().as_millis() < 500 && !v.iter().any(|e| e.kind == "doc") && crate::apps::is_browser(front()) {
+            std::thread::sleep(Duration::from_millis(30));
+            v = self.snapshot(max);
+        }
+        v
     }
 
     /// Best match for a label, looking in open menus first. `nth` picks among equal matches.

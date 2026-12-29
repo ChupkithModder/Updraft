@@ -1,4 +1,5 @@
 //! Keyboard and mouse through XTEST, and telling the person's own input apart from ours through XInput.
+use crate::play::Feel;
 use crate::util::*;
 use crate::x::{self, x};
 use std::collections::HashMap;
@@ -349,7 +350,8 @@ pub fn hold_button(x: f32, y: f32, ms: u64, stop: &AtomicBool) {
 }
 
 /// Click with the real pointer, then hand it straight back to where the person left it.
-pub fn click(x: f32, y: f32, b: Btn, times: u32, mods: &[Key]) -> bool {
+pub fn click(x: f32, y: f32, b: Btn, times: u32, mods: &[Key], feel: Feel) -> bool {
+    let (aim, press) = if feel == Feel::Game { (48, 64) } else { (10, 26) };
     let home = pointer();
     busy();
     let b = button(b);
@@ -357,22 +359,44 @@ pub fn click(x: f32, y: f32, b: Btn, times: u32, mods: &[Key]) -> bool {
         key_event(*m, true);
     }
     let mut ok = warp_ok(x, y);
-    std::thread::sleep(Duration::from_millis(8));
+    std::thread::sleep(Duration::from_millis(aim));
     for i in 0..times {
         if i > 0 {
             std::thread::sleep(Duration::from_millis(30));
         }
         ok &= button_event(b, true);
-        std::thread::sleep(Duration::from_millis(14));
+        std::thread::sleep(Duration::from_millis(press));
         ok &= button_event(b, false);
     }
     for m in mods.iter().rev() {
         key_event(*m, false);
     }
     std::thread::sleep(Duration::from_millis(18));
-    warp(home.0, home.1);
+    // A game takes its own pointer from this one; pulling it away would undo a hover.
+    if feel == Feel::Desk {
+        warp(home.0, home.1);
+    }
     BUSY.store(false, Ordering::SeqCst);
     ok
+}
+
+/// Press a button where the pointer is, or let it go again.
+pub fn set_button(b: Btn, down: bool) -> Result<(), String> {
+    if button_event(button(b), down) { Ok(()) } else { Err("the click was refused".into()) }
+}
+
+/// Take hold of the real pointer, or let it go: meanwhile the overlay lets clicks fall through.
+pub fn hold_hands(on: bool) {
+    if on {
+        busy();
+    } else {
+        BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Push the mouse without saying where to, for games that catch it. Detail 1 makes a movement relative.
+pub fn nudge(dx: i32, dy: i32) {
+    fake(xproto::MOTION_NOTIFY_EVENT, 1, dx as i16, dy as i16);
 }
 
 pub fn scroll(px: f32, py: f32, dx: i32, dy: i32) {
@@ -475,6 +499,10 @@ fn keysym(c: char) -> Key {
 
 /// "ctrl+shift+t", "tab tab enter", "down*5"
 pub fn keys(spec: &str, stop: &AtomicBool) -> Result<(), String> {
+    keys_as(spec, Feel::Desk, stop)
+}
+
+pub fn keys_as(spec: &str, feel: Feel, stop: &AtomicBool) -> Result<(), String> {
     for tok in spec.split_whitespace() {
         let (combo, n) = match tok.rsplit_once('*') {
             Some((c, n)) if !c.is_empty() && n.parse::<u32>().is_ok() => (c, n.parse::<u32>().unwrap().min(200)),
@@ -490,11 +518,14 @@ pub fn keys(spec: &str, stop: &AtomicBool) -> Result<(), String> {
                 return Err("stopped".into());
             }
             let down = ks.iter().all(|k| key_event(*k, true));
+            if feel == Feel::Game {
+                std::thread::sleep(Duration::from_millis(50));
+            }
             let up = ks.iter().rev().fold(true, |ok, k| key_event(*k, false) && ok);
             if !down || !up {
                 return Err("the keystroke was refused".into());
             }
-            std::thread::sleep(Duration::from_millis(6));
+            std::thread::sleep(Duration::from_millis(if feel == Feel::Game { 34 } else { 6 }));
         }
     }
     Ok(())

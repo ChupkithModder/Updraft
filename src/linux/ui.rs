@@ -1,7 +1,9 @@
 //! The overlay: see-through X11 windows that let clicks fall through, drawn with Cairo. Needs a compositing
 //! window manager (XFCE, KDE, picom and friends) for the see-through part.
 use crate::capture::{Capture, Frame};
+use crate::engine::{ASKING, SPOKEN};
 use crate::gpu::Gpu;
+use crate::spot::{self, Ink, Room};
 use crate::util::*;
 use crate::x::{self, x};
 use crate::{config, input};
@@ -49,7 +51,7 @@ enum Cmd {
     CursorClick,
     CursorPing,
     CursorOff,
-    Note { text: String, near: Rect, side: i32, win: Rect, tint: String },
+    Note { text: String, near: Rect, side: i32, win: Rect, tint: String, ink: Arc<Ink> },
     Reply(String),
     Fresh,
     Rest,
@@ -98,7 +100,12 @@ impl Ui {
     /// side: -1 left of `near`, 1 right of it, 0 hugging it, 2 under the indicator
     /// `side`: 1 or -1 beside `near`, 0 next to it (or beside `win` when there is room), 2 under the pill.
     pub fn note(&self, text: String, near: Rect, side: i32, win: Rect, tint: String) {
-        self.go(Cmd::Note { text: plain(&text), near, side, win, tint });
+        self.go(Cmd::Note { text: plain(&text), near, side, win, tint, ink: Default::default() });
+    }
+
+    /// Beside `near`, where it covers the least of what `ink` says is written there.
+    pub fn note_by(&self, text: String, near: Rect, win: Rect, tint: String, ink: Arc<Ink>) {
+        self.go(Cmd::Note { text: plain(&text), near, side: 0, win, tint, ink });
     }
     /// Nothing has happened for a while. Leaves the prompt bar and listening alone.
     pub fn rest(&self) {
@@ -133,20 +140,24 @@ impl Ui {
     pub fn quit(&self) {
         self.go(Cmd::Quit);
     }
-    pub fn confirm(&self, q: &str, stop: &AtomicBool) -> bool {
+    pub fn confirm(&self, q: &str, cut: impl Fn() -> bool) -> bool {
         let (a, b) = channel();
+        *SPOKEN.lock().unwrap() = None;
+        ASKING.store(true, Ordering::SeqCst);
         self.go(Cmd::Confirm(q.into(), a));
         let t = Instant::now();
-        loop {
+        let yes = loop {
             match b.recv_timeout(Duration::from_millis(60)) {
-                Ok(v) => return v,
-                Err(RecvTimeoutError::Timeout) if !stop.load(Ordering::SeqCst) && t.elapsed().as_secs() < 120 => {}
+                Ok(v) => break v,
+                Err(RecvTimeoutError::Timeout) if !cut() && t.elapsed().as_secs() < 120 && SPOKEN.lock().unwrap().is_none() => {}
                 Err(_) => {
                     self.go(Cmd::CancelConfirm);
-                    return false;
+                    break SPOKEN.lock().unwrap().take() == Some(true);
                 }
             }
-        }
+        };
+        ASKING.store(false, Ordering::SeqCst);
+        yes
     }
     /// Save what the screen looks like with the overlay on it, even when recordings cannot see it.
     pub fn snap(&self, p: std::path::PathBuf, only: bool) -> bool {
@@ -338,6 +349,7 @@ impl Spring {
 }
 
 struct Note {
+    text: String,
     sf: Surface,
     card: Rect,
     layout: pango::Layout,
@@ -356,6 +368,13 @@ struct Note {
     dirty: bool,
     dying: bool,
     font: f32,
+}
+
+impl Note {
+    /// Where the card is on the screen.
+    fn place(&self) -> Rect {
+        Rect::new(self.sf.x as f32 + self.card.x, self.sf.y as f32 + self.card.y, self.card.w, self.card.h)
+    }
 }
 
 struct Loop {
@@ -586,8 +605,8 @@ impl App {
                     c.alpha.to = 0.0;
                 }
             }
-            Cmd::Note { text, near, side, win, tint } => {
-                if let Err(e) = self.add_note(&text, near, side, win, &tint) {
+            Cmd::Note { text, near, side, win, tint, ink } => {
+                if let Err(e) = self.add_note(&text, near, side, win, &tint, &ink) {
                     log(format!("note: {e}"));
                 }
             }
@@ -610,7 +629,7 @@ impl App {
                     n.alpha.to = 0.0;
                 }
                 let ms = 1500 + read_ms(&t) * 3 / 2;
-                match self.add_note(&t, Rect::default(), 2, Rect::default(), "") {
+                match self.add_note(&t, Rect::default(), 2, Rect::default(), "", &Ink::default()) {
                     Ok(()) => {
                         if let Some(n) = self.notes.last_mut() {
                             n.leaves = Some((Instant::now(), ms));
@@ -843,7 +862,7 @@ impl App {
         (if matches!(self.hud, Hud::Hidden | Hud::Spark) { 80.0 } else { 108.0 }) * self.s
     }
 
-    fn add_note(&mut self, text: &str, near: Rect, side: i32, win: Rect, tint: &str) -> Res<()> {
+    fn add_note(&mut self, text: &str, near: Rect, side: i32, win: Rect, tint: &str, ink: &Ink) -> Res<()> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
@@ -861,71 +880,10 @@ impl App {
         let (cw, ch) = ((w as f32).min(max * s) + 25.0 * s, h as f32 + 18.0 * s);
         let pad = 30.0 * s;
         let (sw, sh) = (self.gpu.w as f32, self.gpu.h as f32);
-        let gap = 13.0 * s;
         let under = self.under();
-        let taken: Vec<Rect> = self.notes.iter().filter(|n| !n.dying).map(|n| Rect::new(n.sf.x as f32 + n.card.x, n.sf.y as f32 + n.card.y, n.card.w, n.card.h)).collect();
+        let taken: Vec<Rect> = self.notes.iter().filter(|n| !n.dying).map(|n| n.place()).collect();
         let hud = Rect::new(sw / 2.0 - 170.0 * s, 0.0, 340.0 * s, 104.0 * s);
-        let bottom = sh - 60.0 * s;
-        let clampx = |x: f32| x.clamp(14.0 * s, sw - cw - 14.0 * s);
-        let clampy = |y: f32| y.clamp(14.0 * s, (bottom - ch).max(14.0 * s));
-        let mut spots: Vec<(f32, f32)> = vec![];
-        match side {
-            2 => spots.push((sw / 2.0 - cw / 2.0, under)),
-            0 => {
-                let my = near.cy() - ch / 2.0;
-                // Beside the window keeps the thing itself readable.
-                if win.w > 0.0 && win.right() + gap + cw < sw - 8.0 {
-                    spots.push((win.right() + gap, my));
-                } else if win.w > 0.0 && win.x - gap - cw > 8.0 {
-                    spots.push((win.x - gap - cw, my));
-                }
-                if near.right() + gap + cw < sw - 8.0 {
-                    spots.push((near.right() + gap, my));
-                }
-                spots.push((near.cx() - cw / 2.0, near.bottom() + gap));
-                if near.x - gap - cw > 8.0 {
-                    spots.push((near.x - gap - cw, my));
-                }
-                spots.push((near.cx() - cw / 2.0, near.y - gap - ch));
-            }
-            _ => {
-                let top = near.y.max(0.0) + 34.0 * s;
-                let out = if side > 0 { near.right() + gap } else { near.x - gap - cw };
-                let x = if out >= 8.0 && out + cw <= sw - 8.0 {
-                    out
-                } else if side > 0 {
-                    near.right().min(sw) - cw - 26.0 * s
-                } else {
-                    near.x.max(0.0) + 26.0 * s
-                };
-                spots.push((x, top));
-            }
-        }
-        // A free spot right next to the thing beats sliding down to a distant one.
-        let free = |x: f32, y: f32| {
-            let r = Rect::new(x - 4.0, y - gap * 0.5, cw + 8.0, ch + gap);
-            !hud.overlaps(&r) && !taken.iter().any(|t| t.overlaps(&r)) && !(side == 0 && near.overlaps(&Rect::new(x, y, cw, ch)))
-        };
-        let mut best = if side == 0 { spots.iter().map(|(x, y)| (clampx(*x), clampy(*y))).find(|(x, y)| free(*x, *y)) } else { None };
-        let slide: &[(f32, f32)] = if best.is_some() { &[] } else { &spots };
-        'o: for (x, y) in slide {
-            let (x, mut y) = (clampx(*x), clampy(*y));
-            for _ in 0..40 {
-                let r = Rect::new(x - 4.0, y - gap * 0.9, cw + 8.0, ch + gap * 1.8);
-                let hit = taken.iter().find(|t| t.overlaps(&r)).copied().or((side != 2 && hud.overlaps(&r)).then_some(hud));
-                match hit {
-                    None => {
-                        best = Some((x, y));
-                        break 'o;
-                    }
-                    Some(t) => y = t.bottom() + gap,
-                }
-                if y + ch > bottom {
-                    break;
-                }
-            }
-        }
-        let (x, y) = best.unwrap_or_else(|| (clampx(spots[0].0), clampy(spots[0].1)));
+        let (x, y) = spot::place((cw, ch), near, side, win, &Room { screen: (sw, sh), s, under, hud, taken: &taken, ink });
         let sf = Surface::new((x - pad).round() as i32, (y - pad).round() as i32, (cw + pad * 2.0).ceil() as u32, (ch + pad * 2.0).ceil() as u32)?;
         sf.show(true);
         let tint = match tint {
@@ -940,7 +898,7 @@ impl App {
             self.notes.remove(0);
         }
         self.notes.push(Note {
-            sf, card: Rect::new(pad, pad, cw, ch), layout, len: text.chars().count() as u32, shown: 0.0, alpha: Spring { x: 0.0, v: 0.0, to: 1.0, k: 26.0 },
+            text: text.to_string(), sf, card: Rect::new(pad, pad, cw, ch), layout, len: text.chars().count() as u32, shown: 0.0, alpha: Spring { x: 0.0, v: 0.0, to: 1.0, k: 26.0 },
             close: Spring::new(0.0, 28.0), tint, grab: None, pinned: false, leaves: None, drop: Spring::new((y - pad).round(), 20.0), below: y - under, dirty: true, dying: false, font,
         });
         Ok(())
@@ -1247,6 +1205,8 @@ impl App {
                 own.push(Rect::new(l, t, rr - l, b - t));
             }
             *crate::capture::OWN.lock().unwrap() = own;
+            // Bubbles below the logo go away by themselves; what stays is what was put beside something.
+            *spot::SHOWN.lock().unwrap() = self.notes.iter().filter(|n| !n.dying && n.leaves.is_none()).map(|n| (n.text.clone(), n.place())).collect();
         }
 
         if self.hud != Hud::Hidden || self.fade.x > 0.0 {

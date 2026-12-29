@@ -340,21 +340,9 @@ impl Loop<'_> {
                     return Err(format!("\"{}\" came to the front", clip(&title_of(front()), 40)));
                 }
             }
-            // Each push is added up, since the next move of our own would hide it.
-            if let Some(m) = self.mine {
-                let p = input::pointer();
-                let d = (p.0 - m.0).hypot(p.1 - m.1);
-                if self.pushed.1.elapsed().as_millis() > 400 {
-                    self.pushed.0 = 0.0;
-                }
-                // Up to that much is rounding.
-                if d > 1.5 {
-                    self.pushed = (self.pushed.0 + d, Instant::now());
-                    self.mine = Some(p);
-                }
-                if self.pushed.0 > 60.0 {
-                    return Err("the user took the mouse".into());
-                }
+            self.felt();
+            if self.pushed.0 > 60.0 {
+                return Err("the user took the mouse".into());
             }
             let s = self.cap.seq.load(Ordering::SeqCst);
             // Without a new picture being announced, look anyway now and then: the feed can go silent.
@@ -369,7 +357,24 @@ impl Loop<'_> {
         }
     }
 
+    /// Has the person pushed the mouse? Each push is added up, since the next move of our own would hide it.
+    fn felt(&mut self) {
+        let Some(m) = self.mine else { return };
+        let p = input::pointer();
+        let d = (p.0 - m.0).hypot(p.1 - m.1);
+        if self.pushed.1.elapsed().as_millis() > 400 {
+            self.pushed.0 = 0.0;
+        }
+        // Up to that much is rounding.
+        if d > 1.5 {
+            self.pushed = (self.pushed.0 + d, Instant::now());
+            self.mine = Some(p);
+        }
+    }
+
     fn point(&mut self, x: f32, y: f32) -> (f32, f32) {
+        // Looking at the picture took a moment, in which a push would otherwise go unnoticed.
+        self.felt();
         let p = (x.clamp(self.area.x, self.area.right() - 1.0), y.clamp(self.area.y, self.area.bottom() - 1.0));
         self.mine = Some(p);
         self.ui.cursor_to(p.0, p.1, 24);
@@ -516,6 +521,7 @@ fn hit(c: &mut Loop, want: [u8; 3], l: &Look, times: u32) -> Result<String, Stri
 
 fn follow(c: &mut Loop, want: [u8; 3], l: &Look) -> Result<String, String> {
     let mut track: Option<(Blob, Instant)> = None;
+    let mut path: std::collections::VecDeque<(Instant, f32, f32)> = Default::default();
     let (mut on, mut all) = (0u32, 0u32);
     let why = loop {
         let f = match c.next() {
@@ -535,12 +541,18 @@ fn follow(c: &mut Loop, want: [u8; 3], l: &Look) -> Result<String, String> {
         };
         on += 1;
         let (mut x, mut y) = (b.x, b.y);
-        if let Some((p, at)) = track {
-            let dt = now.duration_since(at).as_secs_f32().max(0.001);
-            if dt < 0.08 && (b.x - p.x).hypot(b.y - p.y) < b.r.w.max(b.r.h) * 1.5 {
-                (x, y) = (x + (b.x - p.x) / dt * LAG, y + (b.y - p.y) / dt * LAG);
-            }
+        if track.is_some_and(|(p, at)| now.duration_since(at).as_millis() >= 80 || (b.x - p.x).hypot(b.y - p.y) >= b.r.w.max(b.r.h) * 1.5) {
+            path.clear();
         }
+        // Its speed over a little while: between two pictures 4 ms apart, the smallest hiccup would look like a leap.
+        while path.len() > 1 && now.duration_since(path[1].0).as_millis() >= 40 {
+            path.pop_front();
+        }
+        if let Some((at, px, py)) = path.front() {
+            let dt = now.duration_since(*at).as_secs_f32().max(0.004);
+            (x, y) = (x + (b.x - px) / dt * LAG, y + (b.y - py) / dt * LAG);
+        }
+        path.push_back((now, b.x, b.y));
         track = Some((*b, now));
         let p = c.point(x, y);
         input::warp(p.0, p.1);

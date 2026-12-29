@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><title>Traffic bench</title><style>body{background:#dfe6ea;font:18px Segoe UI}#p{position:absolute;left:300px;top:60px;width:170px;height:470px;background:#222;border-radius:24px}.l{width:120px;height:120px;border-radius:50%;margin:24px 25px;background:#444}button{position:absolute;left:640px;top:200px;font:20px Segoe UI;padding:12px 26px}</style>
+<div id="p"><div class="l"></div><div class="l"></div><div class="l"></div></div><button onclick="log.push(['press']);post()">Count</button>
+<script>// red, then amber, then green after about nine seconds; nothing on the page says so in words
+const l=document.querySelectorAll('.l'),log=[['open']];function post(){fetch('/state',{method:'POST',body:JSON.stringify({log})})}
+function show(i,c){l.forEach((e,k)=>e.style.background=k==i?c:'#444')}show(0,'#e23b2e');setTimeout(()=>show(1,'#f0a020'),5000);setTimeout(()=>{show(2,'#2fbf4f');log.push(['green',Date.now()]);post()},9000);post()</script>

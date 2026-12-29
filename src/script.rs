@@ -1,6 +1,7 @@
 //! The little action language Claude writes. One action per line, so lines can run while the rest
 //! of the script is still being generated.
 use crate::input::{self, Btn};
+use crate::play::{Note as Beat, What};
 use crate::reflex::{self, Reflex};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +28,8 @@ pub enum Act {
     Fill(Target, String),
     Key(String),
     Scroll { dx: i32, dy: i32, at: Option<Target> },
+    /// To the next or the previous video of a feed.
+    Flip(bool),
     Drag(Target, Target, Btn),
     Open(String),
     Focus(String),
@@ -42,6 +45,23 @@ pub enum Act {
     Hold(String, u64),
     HoldAt(Target, u64),
     Reflex(Reflex),
+    /// Keys, buttons and mouse movements on a time line.
+    Play(Vec<Beat>),
+    /// Watch for this long and show what happened as a row of pictures.
+    Film(u64),
+    /// Something found while testing: goes into the report with a picture.
+    Bug(String),
+    /// Do it if it is possible right now, and carry on if not.
+    Maybe(Box<Act>, String),
+    /// The lines over and over, until one fails, the text shows up, or the count is reached.
+    Repeat { n: u32, until: Option<String>, lines: Vec<String> },
+    /// Until the screen shows this, in anyone's words.
+    WaitUntil { what: String, secs: f32 },
+    /// The steps of a long job, one per line.
+    Plan(String),
+    Tick(Vec<usize>),
+    /// Something to remember for the rest of the job.
+    Jot(String),
     Learn { place: String, text: String },
     Forget(String),
     /// Return to the job a side request interrupted.
@@ -85,6 +105,33 @@ Multi-line text: end the line with <<END, then the lines, then END."#;
 #[derive(Default)]
 pub struct Lines {
     open: Option<(String, String, Vec<String>)>,
+    /// A `run` whose command goes on in the next line.
+    more: Option<String>,
+}
+
+/// Does a PowerShell command need more lines? In text between @' and '@, inside braces, or after a pipe or backtick.
+fn unfinished(s: &str) -> bool {
+    let (mut text, mut depth) = (None, 0i32);
+    for l in s.lines() {
+        if let Some(q) = text {
+            if !l.starts_with(q) {
+                continue;
+            }
+        }
+        let e = l.trim_end();
+        text = if e.ends_with("@'") { Some("'@") } else if e.ends_with("@\"") { Some("\"@") } else { None };
+        let mut quote = None;
+        for c in l.chars() {
+            match quote {
+                Some(q) if c == q => quote = None,
+                Some(_) => {}
+                None if c == '\'' || c == '"' => quote = Some(c),
+                None => depth += (c == '{' || c == '(') as i32 - (c == '}' || c == ')') as i32,
+            }
+        }
+    }
+    let end = s.trim_end();
+    text.is_some() || depth > 0 || end.ends_with('|') || end.ends_with('`')
 }
 
 impl Lines {
@@ -99,6 +146,15 @@ impl Lines {
             body.push(line.to_string());
             return None;
         }
+        if let Some(mut s) = self.more.take() {
+            s.push('\n');
+            s.push_str(line);
+            if unfinished(&s) {
+                self.more = Some(s);
+                return None;
+            }
+            return Some(s);
+        }
         let t = line.trim();
         if t.is_empty() || t.starts_with('#') || t.starts_with("//") {
             return None;
@@ -110,11 +166,15 @@ impl Lines {
                 return None;
             }
         }
+        if cfg!(windows) && t.starts_with("run ") && unfinished(t) {
+            self.more = Some(t.to_string());
+            return None;
+        }
         Some(t.to_string())
     }
 
     pub fn finish(&mut self) -> Option<String> {
-        self.open.take().map(|(h, _, b)| format!("{h}{}", b.join("\n")))
+        self.open.take().map(|(h, _, b)| format!("{h}{}", b.join("\n"))).or(self.more.take())
     }
 
     pub fn split(script: &str) -> Vec<String> {
@@ -217,6 +277,37 @@ fn wait_change(rest: &str, turn: bool) -> Result<Act, String> {
     Ok(Act::WaitChange { secs: secs.clamp(0.5, 120.0), area, turn })
 }
 
+/// "w 0-1500; space 400; turn 300,-40 500-900; lmb 900-980; to 640,360 300". Times are milliseconds from the start.
+fn play(s: &str) -> Result<Vec<Beat>, String> {
+    let mut out: Vec<Beat> = vec![];
+    for p in s.replace(", ", ";").split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let w: Vec<&str> = p.split_whitespace().collect();
+        let spot = |x: Option<&&str>| x.and_then(|x| x.split_once(',')).and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)));
+        let (what, rest) = match w[0].to_lowercase().as_str() {
+            "turn" => (spot(w.get(1)).map(|(x, y)| What::Turn(x, y)).ok_or("write `turn 300,-40 0-500`: how far to push the mouse right and down")?, &w[2..]),
+            "to" => (spot(w.get(1)).map(|(x, y)| What::To(x, y)).ok_or("write `to 640,360 500`")?, &w[2..]),
+            "lmb" => (What::Button(Btn::Left), &w[1..]),
+            "rmb" => (What::Button(Btn::Right), &w[1..]),
+            "mmb" => (What::Button(Btn::Middle), &w[1..]),
+            k if input::is_key(k) => (What::Key(k.to_string()), &w[1..]),
+            k => return Err(format!("play: \"{k}\" is not a key, lmb, rmb, mmb, to or turn")),
+        };
+        let ms = |x: &str| x.trim_end_matches("ms").parse::<u64>().ok();
+        let when = rest.first().copied().unwrap_or("0");
+        let (from, to) = match when.split_once('-') {
+            Some((a, b)) => (ms(a), ms(b)),
+            // A single moment is a tap.
+            None => (ms(when), ms(when).map(|m| m + if matches!(what, What::Turn(..)) { 200 } else { 70 })),
+        };
+        let (Some(from), Some(to)) = (from, to) else { return Err(format!("play: when? write `{p} 0-500` in milliseconds")) };
+        if to <= from || to > 60_000 {
+            return Err(format!("play: {when} is not a stretch of time within 60 seconds"));
+        }
+        out.push(Beat { what, from, to });
+    }
+    if out.is_empty() { Err("write `play w 0-1500; space 400; turn 300,0 500-900; lmb 900-980`".into()) } else { Ok(out) }
+}
+
 fn after_colon(s: &str) -> String {
     let t = s.trim_start();
     let t = t.strip_prefix(':').or_else(|| t.strip_prefix('=')).unwrap_or(t);
@@ -291,6 +382,19 @@ pub fn parse(line: &str) -> Result<Act, String> {
                 return Ok(Act::WaitMs(time(b).ok_or(format!("wait {b}?"))?.min(60_000)));
             }
             let what = b.strip_prefix("for ").unwrap_or(b);
+            if let Some(r) = what.strip_prefix("until ").map(str::trim).filter(|r| !r.starts_with(['"', '\u{201c}'])) {
+                // The last word may be how long to wait at most.
+                let (what, secs) = match r.rsplit_once(' ') {
+                    Some((w, n)) if n.starts_with(|c: char| c.is_ascii_digit()) => match (n.strip_suffix('m').and_then(|m| m.parse::<f32>().ok()), n.trim_end_matches('s').parse::<f32>()) {
+                        (Some(m), _) => (w, m * 60.0),
+                        (_, Ok(s)) => (w, s),
+                        _ => (r, 120.0),
+                    },
+                    _ => (r, 120.0),
+                };
+                return Ok(Act::WaitUntil { what: what.trim().trim_end_matches(" for").to_string(), secs: secs.clamp(2.0, 3600.0) });
+            }
+            let b = b.strip_prefix("until ").unwrap_or(b).trim_start();
             if let Some(r) = what.strip_prefix("change") {
                 return wait_change(r, false);
             }
@@ -302,7 +406,7 @@ pub fn parse(line: &str) -> Result<Act, String> {
                 None => (false, b.strip_prefix("for ").unwrap_or(b)),
             };
             let (t, r) = target(b)?;
-            let secs = r.trim().trim_end_matches('s').parse().unwrap_or(10.0f32).min(120.0);
+            let secs = r.trim().trim_end_matches('s').parse().unwrap_or(10.0f32).min(1800.0);
             match t {
                 Target::Name(text, _) => Ok(Act::WaitText { text, gone, secs }),
                 _ => Err("wait needs \"text\", idle or a time".into()),
@@ -346,6 +450,56 @@ pub fn parse(line: &str) -> Result<Act, String> {
             Ok(if input::is_key(what) { Act::Hold(what.to_string(), ms) } else { Act::HoldAt(only(what)?, ms) })
         }
         "reflex" => Ok(Act::Reflex(reflex::parse(body)?)),
+        "play" => {
+            // `play youtube` is not this.
+            play(body).map(Act::Play)
+        }
+        "film" | "watch" => Ok(Act::Film(time(body.trim()).unwrap_or(2000).clamp(300, 30_000))),
+        "bug" | "finding" => Ok(Act::Bug(unquote(&after_colon(body)))),
+        "flip" => match body.trim() {
+            "" | "down" | "next" => Ok(Act::Flip(true)),
+            "up" | "back" | "previous" => Ok(Act::Flip(false)),
+            x => Err(format!("flip down or flip up, not \"{x}\"")),
+        },
+        "maybe" | "try" => {
+            let a = parse(body)?;
+            if matches!(a, Act::Maybe(..) | Act::Repeat { .. } | Act::Done(_) | Act::Ask(_)) {
+                return Err(format!("maybe does not go with `{}`", body.split_whitespace().next().unwrap_or("")));
+            }
+            Ok(Act::Maybe(Box::new(a), body.trim().to_string()))
+        }
+        "repeat" | "loop" => {
+            let how = "write `repeat 10 <<END`, the lines, then END";
+            let (head, rest) = body.split_once('\n').unwrap_or((body, ""));
+            let mut w = head.trim().splitn(2, ' ');
+            let n = w.next().and_then(|n| n.trim_start_matches('x').parse::<u32>().ok()).ok_or(how)?;
+            let mut first = w.next().unwrap_or("").trim_start();
+            let mut until = None;
+            if let Some(r) = first.strip_prefix("until ") {
+                let (t, r) = target(r)?;
+                until = Some(match t {
+                    Target::Name(t, _) => t,
+                    _ => return Err("until needs a \"text\"".into()),
+                });
+                first = r.trim_start();
+            }
+            let lines: Vec<String> = std::iter::once(first).chain(rest.lines()).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+            if lines.is_empty() {
+                return Err(how.into());
+            }
+            for l in &lines {
+                if matches!(parse(l)?, Act::Repeat { .. } | Act::Done(_) | Act::Ask(_) | Act::Plan(_)) {
+                    return Err(format!("`{l}` cannot be repeated"));
+                }
+            }
+            Ok(Act::Repeat { n: n.clamp(1, 500), until, lines })
+        }
+        "plan" => Ok(Act::Plan(body.trim().to_string())),
+        "tick" => {
+            let v: Vec<usize> = body.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+            if v.is_empty() { Err("write `tick 2`: the number of the finished step".into()) } else { Ok(Act::Tick(v)) }
+        }
+        "jot" => Ok(Act::Jot(unquote(&after_colon(body)))),
         "learn" | "remember" => {
             let (p, t) = body.split_once(':').ok_or("write `learn PLACE: LESSON`")?;
             Ok(Act::Learn { place: unquote(p), text: unquote(t) })
@@ -442,6 +596,21 @@ impl Tap {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn a_command_may_go_over_several_lines() {
+        let s = "say Writing it\nrun $d='C:\\x'; @'\nimport bpy, math\nfor i in range(3): print({i})\n'@ | Set-Content \"$d\\a.py\"\nkey enter";
+        let v = Lines::split(s);
+        assert_eq!(v.len(), 3, "{v:?}");
+        assert!(v[1].contains("import bpy") && v[1].ends_with("a.py\""));
+        let v = Lines::split("run foreach ($i in 1..3) {\n  $i\n}\nkey enter");
+        assert_eq!(v, ["run foreach ($i in 1..3) {\n  $i\n}", "key enter"]);
+        let v = Lines::split("run Get-Process | Select-Object -First 3 Name\nrun echo \"it is (nearly\" done\nkey a");
+        assert_eq!(v.len(), 3, "{v:?}");
+        // Cut off in the middle: still one command.
+        assert_eq!(Lines::split("run @'\nabc").len(), 1);
+    }
+
     #[test]
     fn targets() {
         assert_eq!(parse("click 12"), Ok(Act::Click { t: Target::Id(12), b: Btn::Left, n: 1, mods: vec![] }));
@@ -474,6 +643,8 @@ mod tests {
 
     #[test]
     fn notes_and_waits() {
+        assert_eq!((parse("bug 2: Really the door"), parse("bug 2 gone")), (Ok(Act::Bug("2: Really the door".into())), Ok(Act::Bug("2 gone".into()))));
+        assert_eq!((parse("flip"), parse("flip up")), (Ok(Act::Flip(true)), Ok(Act::Flip(false))));
         assert_eq!(parse("note right: Leah: June works"), Ok(Act::Note { place: Place::Right, text: "Leah: June works".into(), tint: "".into() }));
         assert_eq!(parse("note 12: here"), Ok(Act::Note { place: Place::By(Target::Id(12)), text: "here".into(), tint: "".into() }));
         assert_eq!(parse("reply Not over it yet."), Ok(Act::Reply("Not over it yet.".into())));
@@ -505,6 +676,29 @@ mod tests {
         assert_eq!(parse("back"), Ok(Act::Back));
         assert_eq!(parse("drop"), Ok(Act::Drop));
         assert_eq!(parse("forget chess play button"), Ok(Act::Forget("chess play button".into())));
+    }
+
+    #[test]
+    fn long_jobs_and_playing() {
+        let key = |k: &str, from, to| Beat { what: What::Key(k.into()), from, to };
+        assert_eq!(parse("play w 0-1500; shift+d 200-900, space 400"), Ok(Act::Play(vec![key("w", 0, 1500), key("shift+d", 200, 900), key("space", 400, 470)])));
+        assert_eq!(parse("play turn 300,-40 500-900; to 640,360 0; lmb 900-980ms"), Ok(Act::Play(vec![Beat { what: What::Turn(300.0, -40.0), from: 500, to: 900 }, Beat { what: What::To(640.0, 360.0), from: 0, to: 70 }, Beat { what: What::Button(Btn::Left), from: 900, to: 980 }])));
+        for bad in ["play", "play some music 0-100", "play w 500-100", "play turn 0-100"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert_eq!(parse("film 3s"), Ok(Act::Film(3000)));
+        assert_eq!(parse("wait until the world has loaded 90"), Ok(Act::WaitUntil { what: "the world has loaded".into(), secs: 90.0 }));
+        assert_eq!(parse("wait until the download is at 100% for 20m"), Ok(Act::WaitUntil { what: "the download is at 100%".into(), secs: 1200.0 }));
+        assert_eq!(parse("wait until the menu shows"), Ok(Act::WaitUntil { what: "the menu shows".into(), secs: 120.0 }));
+        assert_eq!(parse("wait until \"Ready\" 20"), Ok(Act::WaitText { text: "Ready".into(), gone: false, secs: 20.0 }));
+        assert!(matches!(parse("maybe click \"Accept all\""), Ok(Act::Maybe(a, _)) if matches!(*a, Act::Click { .. })));
+        assert!(parse("maybe done").is_err());
+        let v = Lines::split("repeat 5 until \"The end\" <<END\nclick \"Next\"\nwait change\nEND\ntick 1, 2");
+        assert_eq!(parse(&v[0]), Ok(Act::Repeat { n: 5, until: Some("The end".into()), lines: vec!["click \"Next\"".into(), "wait change".into()] }));
+        assert_eq!(parse(&v[1]), Ok(Act::Tick(vec![1, 2])));
+        assert_eq!(parse("repeat 3 key down"), Ok(Act::Repeat { n: 3, until: None, lines: vec!["key down".into()] }));
+        assert!(parse("repeat 3 dance").is_err() && parse("repeat 3").is_err());
+        assert_eq!(parse("bug: The jump sticks"), Ok(Act::Bug("The jump sticks".into())));
     }
 
     #[test]

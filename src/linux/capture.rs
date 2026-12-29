@@ -1,6 +1,8 @@
 //! Pictures of the screen over X11, and keeping track of when it last changed so callers can wait for it to
 //! settle instead of sleeping. Our own overlay is taken out of every picture.
 use crate::gpu::Gpu;
+use crate::motion::thin;
+use crate::track::Tracker;
 use crate::util::*;
 use crate::x::{self, x};
 use std::sync::atomic::*;
@@ -17,12 +19,7 @@ pub struct Capture {
     wake: Condvar,
     pub seq: AtomicU64,
     ready: AtomicBool,
-    t0: Instant,
-    last_change_ms: AtomicU64,
-    /// Recent changes as (time, rows and columns touched), to tell a running animation from a page still loading.
-    marks: Mutex<std::collections::VecDeque<(u64, u64)>>,
-    /// Only movement inside this area counts as the screen still changing.
-    watch: Mutex<Option<Rect>>,
+    track: Tracker,
 }
 
 pub struct Frame {
@@ -149,13 +146,21 @@ fn without_overlay(bgra: &mut [u8], x0: i32, y0: i32, w: i32, h: i32) {
     }
 }
 
+impl std::ops::Deref for Capture {
+    type Target = Tracker;
+    fn deref(&self) -> &Tracker {
+        &self.track
+    }
+}
+
 impl Capture {
     pub fn start(gpu: Arc<Gpu>) -> Res<Arc<Self>> {
         // Fails early, with a readable message, on a display we cannot read.
         screen(0, 0, 1, 1)?;
+        let size = (gpu.w as f32, gpu.h as f32);
         let c = Arc::new(Self {
             gpu, users: Mutex::new(0), wake: Condvar::new(), seq: AtomicU64::new(0), ready: AtomicBool::new(false),
-            t0: Instant::now(), last_change_ms: AtomicU64::new(0), marks: Mutex::default(), watch: Mutex::new(None),
+            track: Tracker::new(size),
         });
         let k = c.clone();
         std::thread::Builder::new().name("capture".into()).spawn(move || k.run()).unwrap();
@@ -181,20 +186,19 @@ impl Capture {
                     while *g <= 0 {
                         g = self.wake.wait(g).unwrap();
                     }
+                    self.track.restart();
                 }
             }
             match screen(0, 0, self.gpu.w, self.gpu.h) {
                 Ok(now) => {
-                    let (changed, part, cells) = match &last {
-                        Some(old) => self.compare(old, &now),
-                        None => (true, 0.0, 0),
-                    };
-                    if changed {
-                        self.seq.fetch_add(1, Ordering::SeqCst);
+                    let (w, h) = (self.gpu.w as usize, self.gpu.h as usize);
+                    // Exactly one row of pixels after the other, four bytes each.
+                    if now.len() >= w * h * 4 {
+                        let shot = unsafe { thin(now.as_ptr(), w * 4, w, h, self.track.tab_strip()) };
+                        self.track.feed(&Some(shot), &OWN);
                     }
-                    // A blinking caret or a clock tick is not "the screen is still changing".
-                    if part > 0.0025 {
-                        self.mark(cells);
+                    if last.as_ref().is_none_or(|old| self.changed(old, &now)) {
+                        self.seq.fetch_add(1, Ordering::SeqCst);
                     }
                     last = Some(now);
                     self.ready.store(true, Ordering::SeqCst);
@@ -205,49 +209,24 @@ impl Capture {
         }
     }
 
-    fn mark(&self, cells: u64) {
-        let now = self.t0.elapsed().as_millis() as u64;
-        self.last_change_ms.store(now, Ordering::SeqCst);
-        let mut m = self.marks.lock().unwrap();
-        m.push_back((now, cells));
-        while m.front().is_some_and(|x| now - x.0 > 1200) {
-            m.pop_front();
-        }
-    }
-
-    /// Did anything change, how much of the screen inside the watched area, and in which grid squares.
-    fn compare(&self, a: &[u8], b: &[u8]) -> (bool, f32, u64) {
+    /// Did anything change, apart from our own overlay?
+    fn changed(&self, a: &[u8], b: &[u8]) -> bool {
         const STEP: usize = 3;
         let (w, h) = (self.gpu.w as usize, self.gpu.h as usize);
-        let watch = *self.watch.lock().unwrap();
         let own = OWN.lock().unwrap().clone();
-        let (mut n, mut cells, mut any) = (0u32, 0u64, false);
-        for y in (0..h).step_by(STEP) {
+        (0..h).step_by(STEP).any(|y| {
             let row = y * w * 4..(y + 1) * w * 4;
-            if a[row.clone()] == b[row.clone()] {
-                continue;
-            }
-            for x in (0..w).step_by(STEP) {
-                let i = row.start + x * 4;
-                if a[i].abs_diff(b[i]).max(a[i + 1].abs_diff(b[i + 1])).max(a[i + 2].abs_diff(b[i + 2])) < 10 {
-                    continue;
-                }
-                let (fx, fy) = (x as f32, y as f32);
-                if own.iter().any(|o| o.has(fx, fy)) {
-                    continue;
-                }
-                any = true;
-                if watch.is_none_or(|r| r.has(fx, fy)) {
-                    n += 1;
-                    cells |= 1 << ((y * 8 / h) * 8 + x * 8 / w);
-                }
-            }
-        }
-        (any, n as f32 / ((w / STEP) * (h / STEP)) as f32, cells)
+            a[row.clone()] != b[row.clone()]
+                && (0..w).step_by(STEP).any(|x| {
+                    let i = row.start + x * 4;
+                    a[i].abs_diff(b[i]).max(a[i + 1].abs_diff(b[i + 1])).max(a[i + 2].abs_diff(b[i + 2])) >= 10 && !own.iter().any(|o| o.has(x as f32, y as f32))
+                })
+        })
     }
 
-    pub fn watch(&self, r: Option<Rect>) {
-        *self.watch.lock().unwrap() = r;
+    /// How smoothly programs draw is not something X11 tells.
+    pub fn pace(&self, _ms: u64) -> Option<(f32, u64)> {
+        None
     }
 
     /// Never on Linux: pictures are compared, so `seq` sees every change.
@@ -268,46 +247,6 @@ impl Capture {
             std::thread::sleep(Duration::from_millis(2));
         }
         true
-    }
-
-    /// Milliseconds since a meaningful part of the screen last changed.
-    pub fn still_for(&self) -> u64 {
-        (self.t0.elapsed().as_millis() as u64).saturating_sub(self.last_change_ms.load(Ordering::SeqCst))
-    }
-
-    /// Has one large area been repainting steadily for the last 600 ms, and nothing outside it?
-    pub fn looping(&self) -> bool {
-        let now = self.t0.elapsed().as_millis() as u64;
-        let m = self.marks.lock().unwrap();
-        let (mut old, mut new, mut n) = (0u64, 0u64, 0);
-        for (t, c) in m.iter().filter(|x| now.saturating_sub(x.0) <= 600) {
-            n += 1;
-            if now - t > 300 {
-                old |= c;
-            } else {
-                new |= c;
-            }
-        }
-        // Small areas are more likely a loading spinner, and that is worth waiting for.
-        n >= 7 && old == new && old.count_ones() >= 6
-    }
-
-    /// Return once nothing has moved for `quiet` ms, or after `max` ms.
-    /// False when the screen was still moving after `max`.
-    pub fn settle(&self, quiet: u64, max: u64, stop: &AtomicBool) -> bool {
-        let t = Instant::now();
-        while (t.elapsed().as_millis() as u64) < max && !stop.load(Ordering::Relaxed) {
-            let e = t.elapsed().as_millis() as u64;
-            if e >= quiet && self.still_for() >= quiet {
-                return true;
-            }
-            // A game or video repaints the same large area for ever. Waiting longer would show nothing new.
-            if e >= 700 && self.looping() {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(4));
-        }
-        false
     }
 
     pub fn grab(&self) -> Res<Frame> {

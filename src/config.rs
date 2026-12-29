@@ -83,3 +83,13 @@ pub fn pace() -> f32 {
         _ => 1.0,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The microphone stays on between requests until it is switched off. Ending after each one is only for those who
+    /// ask for it in their config.json.
+    #[test]
+    fn it_keeps_listening_unless_told_otherwise() {
+        assert_eq!(super::defaults()["keep_listening"], true);
+    }
+}

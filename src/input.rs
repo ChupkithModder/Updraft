@@ -1,3 +1,4 @@
+use crate::play::Feel;
 use crate::util::*;
 use std::sync::atomic::*;
 use std::time::{Duration, Instant};
@@ -6,6 +7,8 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub type Key = VIRTUAL_KEY;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Btn {
@@ -206,7 +209,8 @@ pub fn hold_button(x: f32, y: f32, ms: u64, stop: &AtomicBool) {
 }
 
 /// Click with the real pointer, then hand it straight back to where the person left it.
-pub fn click(x: f32, y: f32, b: Btn, times: u32, mods: &[VIRTUAL_KEY]) -> bool {
+pub fn click(x: f32, y: f32, b: Btn, times: u32, mods: &[VIRTUAL_KEY], feel: Feel) -> bool {
+    let (aim, press) = if feel == Feel::Game { (48, 64) } else { (10, 26) };
     let home = pointer();
     BUSY.store(true, Ordering::SeqCst);
     // The overlay needs a moment to become click-through before the press lands.
@@ -216,22 +220,41 @@ pub fn click(x: f32, y: f32, b: Btn, times: u32, mods: &[VIRTUAL_KEY]) -> bool {
         send(&[vk(*m, false)]);
     }
     let mut ok = send(&[move_to(x, y)]);
-    std::thread::sleep(Duration::from_millis(8));
+    std::thread::sleep(Duration::from_millis(aim));
     for i in 0..times {
         if i > 0 {
             std::thread::sleep(Duration::from_millis(30));
         }
         ok &= send(&[mouse(dn, 0)]);
-        std::thread::sleep(Duration::from_millis(14));
+        std::thread::sleep(Duration::from_millis(press));
         ok &= send(&[mouse(up, 0)]);
     }
     for m in mods.iter().rev() {
         send(&[vk(*m, true)]);
     }
     std::thread::sleep(Duration::from_millis(18));
-    warp(home.0, home.1);
+    // A game takes its own pointer from this one; pulling it away would undo a hover.
+    if feel == Feel::Desk {
+        warp(home.0, home.1);
+    }
     BUSY.store(false, Ordering::SeqCst);
     ok
+}
+
+/// Press a button where the pointer is, or let it go again.
+pub fn set_button(b: Btn, down: bool) -> Result<(), String> {
+    let (dn, up) = button(b);
+    if send(&[mouse(if down { dn } else { up }, 0)]) { Ok(()) } else { Err("Windows refused the click (is an administrator window in front?)".into()) }
+}
+
+/// Take hold of the real pointer, or let it go: meanwhile the overlay lets clicks fall through.
+pub fn hold_hands(on: bool) {
+    BUSY.store(on, Ordering::SeqCst);
+}
+
+/// Push the mouse without saying where to, for games that catch it.
+pub fn nudge(dx: i32, dy: i32) {
+    send(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx, dy, mouseData: 0, dwFlags: MOUSEEVENTF_MOVE, time: 0, dwExtraInfo: 0 } } }]);
 }
 
 pub fn scroll(x: f32, y: f32, dx: i32, dy: i32) {
@@ -351,6 +374,10 @@ pub fn key_code(name: &str) -> Option<VIRTUAL_KEY> {
 
 /// "ctrl+shift+t", "tab tab enter", "down*5"
 pub fn keys(spec: &str, stop: &AtomicBool) -> Result<(), String> {
+    keys_as(spec, Feel::Desk, stop)
+}
+
+pub fn keys_as(spec: &str, feel: Feel, stop: &AtomicBool) -> Result<(), String> {
     for tok in spec.split_whitespace() {
         let (combo, n) = match tok.rsplit_once('*') {
             Some((c, n)) if !c.is_empty() && n.parse::<u32>().is_ok() => (c, n.parse::<u32>().unwrap().min(200)),
@@ -369,11 +396,18 @@ pub fn keys(spec: &str, stop: &AtomicBool) -> Result<(), String> {
                 return Err("stopped".into());
             }
             let mut v: Vec<INPUT> = ks.iter().map(|k| vk(*k, false)).collect();
-            v.extend(ks.iter().rev().map(|k| vk(*k, true)));
+            let up = ks.iter().rev().map(|k| vk(*k, true));
+            if feel == Feel::Game {
+                send(&v);
+                std::thread::sleep(Duration::from_millis(50));
+                v = up.collect();
+            } else {
+                v.extend(up);
+            }
             if !send(&v) {
                 return Err("Windows refused the keystroke (is an administrator window in front?)".into());
             }
-            std::thread::sleep(Duration::from_millis(6));
+            std::thread::sleep(Duration::from_millis(if feel == Feel::Game { 34 } else { 6 }));
         }
     }
     Ok(())

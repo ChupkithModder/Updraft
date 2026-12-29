@@ -104,9 +104,15 @@ fn go() -> Res<()> {
                         v.end();
                         b.stop();
                     }
-                    Event::Mic(true) => v.start(),
+                    Event::Mic(true) => {
+                        b.ready();
+                        v.start();
+                    }
                     Event::Mic(false) => v.end(),
-                    Event::Bar => v.warm(),
+                    Event::Bar => {
+                        b.ready();
+                        v.warm();
+                    }
                     Event::Quit => std::process::exit(0),
                 }
             }))

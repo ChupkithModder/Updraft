@@ -25,6 +25,8 @@ pub enum Step {
     Mute(bool),
     Clock,
     Today,
+    /// To the next or previous video of a feed, this many times. Where there is no feed: scroll, unless a video was asked for.
+    Flip { down: bool, times: usize, only: bool },
     /// One after the other.
     All(Vec<Step>),
 }
@@ -236,14 +238,23 @@ fn single(t: &str, w: &World) -> Option<Plan> {
         "resume the music" | "resume music" | "unpause the music" | "unpause music" | "resume the song" => return go(keys("playpause"), "Playing"),
         "mute" | "mute the sound" | "mute my pc" | "mute the pc" | "mute my computer" | "mute the volume" | "mute sound" => return go(Step::Mute(true), "Muted"),
         "unmute" | "unmute the sound" | "unmute my pc" | "unmute the pc" | "unmute my computer" | "unmute the volume" => return go(Step::Mute(false), "Sound on"),
-        "scroll down" | "scroll down a bit" | "scroll down a little" => return go(Step::Do("scroll down 5".into()), "Scrolled down"),
-        "scroll up" | "scroll up a bit" | "scroll up a little" => return go(Step::Do("scroll up 5".into()), "Scrolled up"),
+        "next video" | "go to the next video" | "next short" | "next reel" | "next tiktok" | "skip this video" => return go(Step::Flip { down: true, times: 1, only: true }, "Next one"),
+        "previous video" | "go to the previous video" | "last video" | "go back to the last video" | "go back up" | "back up" | "scroll back up" => return go(Step::Flip { down: false, times: 1, only: true }, "Back one"),
+        "scroll down a bit" | "scroll down a little" => return go(Step::Do("scroll down 5".into()), "Scrolled down"),
+        "scroll up" => return go(Step::Flip { down: false, times: 1, only: false }, "Scrolled up"),
+        "scroll up a bit" | "scroll up a little" => return go(Step::Do("scroll up 5".into()), "Scrolled up"),
         "scroll to the top" | "go to the top" | "scroll all the way up" => return go(keys("ctrl+home"), "Top"),
         "scroll to the bottom" | "go to the bottom" | "scroll all the way down" => return go(keys("ctrl+end"), "Bottom"),
         "take a screenshot" | "screenshot" | "take a screenshot of my screen" | "take a screenshot of the screen" => return go(keys(if cfg!(windows) { "win+printscreen" } else { "printscreen" }), if cfg!(windows) { "Saved in Pictures, Screenshots" } else { "Screenshot" }),
         "what time is it" | "what's the time" | "whats the time" | "what is the time" | "tell me the time" => return go(Step::Clock, ""),
         "what day is it" | "what day is it today" | "what's the date" | "whats the date" | "what is the date" | "what's today's date" | "what is today's date" | "what's the date today" => return go(Step::Today, ""),
         _ => {}
+    }
+    // "Scroll." and, when it takes too long, "Scroll. Scroll."
+    let said: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let times = said.iter().filter(|w| **w == "scroll").count();
+    if (1..=4).contains(&times) && said[0] == "scroll" && said.iter().all(|w| *w == "scroll" || *w == "down") && said.len() <= times * 2 {
+        return go(Step::Flip { down: true, times, only: false }, "Scrolled down");
     }
     if let Some(n) = ["set the volume to ", "set volume to ", "set my volume to ", "volume to ", "turn the volume to ", "turn the volume up to ", "turn the volume down to ", "turn volume to ", "put the volume at ", "change the volume to ", "volume at ", "volume "].iter().find_map(|p| t.strip_prefix(p)).and_then(percent) {
         return go(Step::Volume(n), &format!("Volume {n}%"));
@@ -329,7 +340,10 @@ mod tests {
         assert_eq!(step("turn the volume down to twenty percent"), Some(Step::Volume(20)));
         assert_eq!(step("mute"), Some(Step::Mute(true)));
         assert_eq!(step("What time is it?"), Some(Step::Clock));
-        assert_eq!(step("scroll down"), Some(Step::Do("scroll down 5".into())));
+        let flip = |times, only| Some(Step::Flip { down: true, times, only });
+        assert_eq!((step("scroll down"), step("Scroll."), step("Scroll. Scroll.")), (flip(1, false), flip(1, false), flip(2, false)));
+        assert_eq!((step("next video"), step("Go back up.")), (flip(1, true), Some(Step::Flip { down: false, times: 1, only: true })));
+        assert_eq!((step("scroll to the comments"), step("scroll, like scroll")), (None, None));
     }
 
     #[test]

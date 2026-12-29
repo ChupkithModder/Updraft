@@ -52,6 +52,21 @@ pub fn pid_of(h: Win) -> u32 {
     x::words(h, x().a._NET_WM_PID).first().copied().unwrap_or(0)
 }
 
+/// Full path of the program a window belongs to.
+pub fn path_of(h: Win) -> String {
+    std::fs::read_link(format!("/proc/{}/exe", pid_of(h))).map(|p| p.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// Has it stopped answering? X11 leaves that to the window manager.
+pub fn hung(_h: Win) -> bool {
+    false
+}
+
+/// How much larger than normal things are drawn in this window.
+pub fn dpi_of(_h: Win) -> f32 {
+    1.0
+}
+
 pub fn exe_of(h: Win) -> String {
     std::fs::read_link(format!("/proc/{}/exe", pid_of(h)))
         .ok()
@@ -391,6 +406,18 @@ impl Uia {
             e.id = i as u32 + 1;
         }
         out
+    }
+
+    /// The same, from a browser that may have to be woken first: they only start sharing what is on a page once somebody
+    /// asks, so the first answer can come back without it.
+    pub fn snapshot_awake(&self, max: usize) -> Vec<Elem> {
+        let t = Instant::now();
+        let mut v = self.snapshot(max);
+        while t.elapsed().as_millis() < 500 && !v.iter().any(|e| e.kind == "doc") && crate::apps::is_browser(front()) {
+            std::thread::sleep(Duration::from_millis(30));
+            v = self.snapshot(max);
+        }
+        v
     }
 
     /// Best match for a label, looking in dialogs first. `nth` picks among equal matches.

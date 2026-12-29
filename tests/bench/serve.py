@@ -4,7 +4,7 @@ root = os.path.dirname(os.path.abspath(__file__)); out = sys.argv[1]
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers()
-        name = "games" if self.path.startswith("/game-") else {"/": "page"}.get(self.path.split("?")[0], "hard")
+        name = "games" if self.path.startswith("/game-") else {"/": "page", "/waits": "waits", "/long": "long", "/tester": "tester", "/feed": "feed", "/traffic": "traffic"}.get(self.path.split("?")[0], "hard")
         if "favicon" not in self.path: self.wfile.write(open(root + "/" + name + ".html", "rb").read())
     def do_POST(self):
         b = self.rfile.read(int(self.headers["content-length"])); open(out, "wb").write(b)

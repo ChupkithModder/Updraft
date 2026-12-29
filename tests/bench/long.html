@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>Orders bench</title>
+<style>body{font:18px Segoe UI;margin:0;background:#f6f5f1;color:#222}main{padding:24px 40px}button{font:18px Segoe UI;padding:8px 16px;margin:5px;border:1px solid #888;border-radius:6px;background:#fff}input{font:18px Segoe UI;padding:5px;width:120px;margin:4px}label{display:inline-block;width:250px}#o button{width:240px;text-align:left}</style>
+<main id="m"></main><script>
+// Ten orders, one page each. Two of them are not ready the first time. The codes go into a report at the end.
+const N=+(new URLSearchParams(location.search).get('n')||10),names=['Ada','Ben','Cleo','Dan','Eve','Finn','Gus','Hana','Ivo','June','Kai','Lena'],m=document.getElementById('m');
+const code=()=>[...Array(4)].map(()=>'ACDEFHJKLMNPRTUVWXY34679'[Math.random()*24|0]).join('');
+const orders=[...Array(N)].map((_,i)=>({name:names[i],code:code(),early:i==2||i==6,seen:0}));let log=[],opened=0;
+function post(){fetch('/state',{method:'POST',body:JSON.stringify({log,want:orders.map(o=>o.code)})})}
+function list(){document.title='Orders bench';m.innerHTML='<h2>Orders</h2><div id=o>'+orders.map((o,i)=>`<button onclick="show(${i})">Order ${i+1}</button>`).join('')+'</div><p><button onclick="report()">Report</button>'}
+function show(i){const o=orders[i];opened++;log.push(['open',i+1]);post();m.innerHTML='<p>Loading…</p>';
+ setTimeout(()=>{const ready=!o.early||o.seen&&opened-o.seen>=3;if(!o.seen)o.seen=opened;m.innerHTML=`<h2>Order ${i+1}</h2><p>Customer: ${o.name}</p><p>${ready?'Code: <b>'+o.code+'</b>':'The code is not ready yet. Look at a few other orders and come back later.'}</p><button onclick="list()">Back to the orders</button>`},150+Math.random()*450)}
+function report(){m.innerHTML='<h2>Report</h2>'+orders.map((o,i)=>`<label>Code of order ${i+1} <input id="c${i}" aria-label="Code of order ${i+1}"></label>`).join('')+'<p><button onclick="save()">Save report</button> <button onclick="list()">Back to the orders</button>'}
+function save(){log.push(['save',orders.map((o,i)=>document.getElementById('c'+i).value.trim())]);post();m.innerHTML='<h2>Report saved</h2><p>Thank you.</p>'}
+list();post();
+</script>

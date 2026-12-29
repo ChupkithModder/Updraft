@@ -6,6 +6,8 @@ pub mod brain;
 pub mod capture;
 pub mod config;
 pub mod engine;
+pub mod film;
+pub mod games;
 #[cfg(target_os = "linux")]
 #[path = "linux/x.rs"]
 pub mod x;
@@ -18,11 +20,18 @@ pub mod gpu;
 pub mod input;
 #[cfg_attr(target_os = "linux", path = "linux/ipc.rs")]
 pub mod ipc;
+pub mod job;
+pub mod judge;
 pub mod lessons;
 pub mod mcp;
+pub mod motion;
+pub mod play;
+pub mod playtest;
 pub mod quick;
 pub mod reflex;
 pub mod script;
+pub mod spot;
+pub mod track;
 #[cfg_attr(target_os = "linux", path = "linux/ui.rs")]
 pub mod ui;
 #[cfg_attr(target_os = "linux", path = "linux/uia.rs")]

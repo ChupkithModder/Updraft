@@ -32,7 +32,7 @@ CASES = {
  "remark": ("how many have you pressed so far?", 2, lambda log: True),
  "side": (f"quickly make a file called side.txt in {box} with notepad, no, just with a command", 2, lambda log: os.path.exists(box + "/side.txt")),
  "window": ("open the calculator for a second and work out 17 times 23", 2, lambda log: "391" in log or "391" in dive("do", "focus Calculator\nread", "none")),
- "instant": ("open calculator", 2, lambda log: "back to the job" in log),
+ "instant": ("open calculator", 2, lambda log: re.search(r"ok +open calc", log.split("task finished")[0], re.I)),
  "later": ("when you're done, open calculator", 2, lambda log: "queued" in log and "Calculator" in dive("do", "say Checking", "list")),
  "drop": ("forget that, just open calculator instead and leave the page alone", 2, None),
 }

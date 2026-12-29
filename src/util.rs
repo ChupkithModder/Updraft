@@ -47,6 +47,10 @@ impl Rect {
     pub fn bottom(&self) -> f32 {
         self.y + self.h
     }
+    /// The same with this much more on every side.
+    pub fn grow(&self, x: f32, y: f32) -> Rect {
+        Rect::new(self.x - x, self.y - y, self.w + 2.0 * x, self.h + 2.0 * y)
+    }
     pub fn has(&self, x: f32, y: f32) -> bool {
         x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
     }

@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>Coin Yard</title><style>body{margin:0;background:#1d2b24;overflow:hidden}canvas{display:block;margin:0 auto}</style><canvas id="c" width="1000" height="720"></canvas><script>
+// A little game with two faults put in on purpose: the wall on the right lets you through, and the second coin costs a point.
+const c=document.getElementById('c'),g=c.getContext('2d'),K={};let p={x:90,y:360},score=0,last=performance.now(),won=false,started=false,log=JSON.parse(sessionStorage.log||'[]'),out=false,moved=0;
+const coins=[[300,150],[520,560],[760,180]].map(([x,y])=>({x,y,got:false})),walls=[[200,240,40,300],[430,60,40,330],[640,330,40,330]],door={x:860,y:600,w:60,h:70};
+function post(...a){log.push([...a,Date.now()]);sessionStorage.log=JSON.stringify(log);fetch('/state',{method:'POST',body:JSON.stringify({log})})}
+onkeydown=e=>{if(!started&&e.key=='Enter'){started=true;post('start')}K[e.key.toLowerCase()]=1};onkeyup=e=>{K[e.key.toLowerCase()]=0};onblur=()=>{for(const k in K)K[k]=0};
+function hit(x,y){return walls.some(([a,b,w,h])=>x>a-18&&x<a+w+18&&y>b-18&&y<b+h+18)}
+function tick(t){const d=Math.min(.05,(t-last)/1000);last=t;
+ if(started&&!won){const v=260,dx=((K.d||K.arrowright?1:0)-(K.a||K.arrowleft?1:0))*v*d,dy=((K.s||K.arrowdown?1:0)-(K.w||K.arrowup?1:0))*v*d;
+  if(!hit(p.x+dx,p.y))p.x+=dx;if(!hit(p.x,p.y+dy))p.y+=dy;moved+=Math.abs(dx)+Math.abs(dy);p.x=Math.max(38,p.x);p.y=Math.min(682,Math.max(38,p.y));if(p.x>990&&!out){out=true;post('out')}
+  coins.forEach((o,i)=>{if(!o.got&&Math.hypot(o.x-p.x,o.y-p.y)<34){o.got=true;score+=i==1?-1:1;post('coin',i+1)}});
+  if(coins.every(o=>o.got)&&p.x>door.x-10&&p.x<door.x+door.w+10&&p.y>door.y-10&&p.y<door.y+door.h+10){won=true;post('won')}}
+ g.fillStyle='#2f4a3a';g.fillRect(0,0,1000,720);g.fillStyle='#8a6b4a';g.fillRect(0,0,1000,20);g.fillRect(0,700,1000,20);g.fillRect(0,0,20,720);g.fillRect(980,0,20,720);
+ g.fillStyle='#6d5a48';walls.forEach(w=>g.fillRect(...w));g.fillStyle=coins.every(o=>o.got)?'#7be08a':'#444';g.fillRect(door.x,door.y,door.w,door.h);g.fillStyle='#fff';g.font='15px Segoe UI';g.fillText('EXIT',door.x+13,door.y+40);
+ coins.forEach(o=>{if(!o.got){g.fillStyle='#ffd23e';g.beginPath();g.arc(o.x,o.y,16,0,7);g.fill()}});g.fillStyle='#4aa3ff';g.beginPath();g.arc(p.x,p.y,18,0,7);g.fill();
+ g.fillStyle='#fff';g.font='22px Segoe UI';g.fillText('Score: '+score,40,52);
+ if(!started||won){g.fillStyle='rgba(0,0,0,.6)';g.fillRect(200,250,600,190);g.fillStyle='#fff';g.font='34px Segoe UI';g.fillText(won?'You made it!':'Coin Yard',won?410:425,315);g.font='20px Segoe UI';g.fillText(won?'Score '+score:'Move with WASD. Get all coins, then go to the exit. Press Enter',won?465:225,370)}
+ requestAnimationFrame(tick)}requestAnimationFrame(tick);post('open');
+</script>

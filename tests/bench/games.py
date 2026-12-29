@@ -10,12 +10,19 @@ def state():
         except (OSError, ValueError): time.sleep(.02)
     return {"hits": 0, "miss": 0, "log": []}
 def page(p):
+    import ctypes; find = ctypes.windll.user32.FindWindowW; find.restype = ctypes.c_void_p
+    dive("do", "focus Updraft bench\nkey alt+f4", "none"); t = time.time()
+    # The old page reports until it is really gone.
+    while find(None, "Updraft bench games") and time.time() - t < 3: time.sleep(.05)
+    time.sleep(.2)
     try: os.remove(W + "/state.json")
     except OSError: pass
-    dive("do", "focus Updraft bench\nkey alt+f4", "none"); time.sleep(.3)
     subprocess.Popen([EDGE, "--user-data-dir=" + os.path.abspath(W + "/edge"), "--mute-audio", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--app=http://127.0.0.1:8791/game-" + p, "--window-size=1240,800", "--window-position=500,200"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(80):
         if os.path.exists(W + "/state.json"): break
+        time.sleep(.05)
+    while not find(None, "Updraft bench games"):
+        if time.time() - t > 12: sys.exit("the page did not open")
         time.sleep(.05)
     r = dive("do", "focus Updraft bench games\nwait 300ms", "list")
     # Where the page starts on the screenshot: its status line sits 40 pixels in and its box begins 70 down.

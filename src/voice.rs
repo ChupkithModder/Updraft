@@ -113,7 +113,7 @@ impl Voice {
                 self.ui.hud(Hud::Done("Stopped".into()));
                 return self.brain.stop();
             }
-            if !low.contains(' ') {
+            if !low.contains(' ') && !self.brain.extra() {
                 return self.ui.hud(Hud::Working("Working".into()));
             }
         }
