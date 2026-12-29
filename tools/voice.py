@@ -127,6 +127,19 @@ class Voices:
         self.tail = b[-64:]
         return float(np.ravel(o)[0])
 
+class NoOffset:
+    """Some laptop microphones add a large constant to the signal, which hides speech from the detector."""
+    def __init__(self):
+        self.x, self.y = None, 0.0
+    def __call__(self, b):
+        x, y = float(b[0]) if self.x is None else self.x, self.y
+        out = np.empty_like(b)
+        for i, v in enumerate(b.tolist()):
+            y, x = v - x + 0.995 * y, v
+            out[i] = y
+        self.x, self.y = x, y
+        return out
+
 class Source:
     def __init__(self, wav):
         self.q, self.wav, self.stop = queue.Queue(), wav, threading.Event()
@@ -178,6 +191,7 @@ def listen(cancel, wav):
     last_level = partial_at = loudest = 0.0
     told, busy, guess = False, threading.Event(), None
     kept, since, joined = None, 0, False  # what was handed over a moment ago, in case they go on
+    clean = NoOffset() if sys.platform == "linux" else None
 
     def partial(a):
         try:
@@ -196,6 +210,8 @@ def listen(cancel, wav):
             now = time.time()
             try:
                 raw = src.q.get(timeout=0.5)
+                if clean:
+                    raw = clean(raw)
                 heard = now
             except queue.Empty:
                 if now - heard > 3:

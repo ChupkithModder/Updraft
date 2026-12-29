@@ -31,8 +31,10 @@ fn defaults() -> Value {
         "scale": 0.0,
         "show_in_recordings": false,
         "voice_model": "small.en",
+        "keep_listening": true,
         "confirm_risky": true,
-        "claude_path": ""
+        "claude_path": "",
+        "voice_python": ""
     })
 }
 

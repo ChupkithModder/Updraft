@@ -2,8 +2,12 @@ use std::io::Write;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
+#[cfg(windows)]
 pub type Res<T> = windows::core::Result<T>;
+#[cfg(not(windows))]
+pub type Res<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+#[cfg(windows)]
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }

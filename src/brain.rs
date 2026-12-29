@@ -157,6 +157,27 @@ pub struct Brain {
     last: Arc<Mutex<Value>>,
 }
 
+/// The prompt, worded for the system it is running on.
+fn prompt() -> String {
+    if cfg!(windows) {
+        PROMPT.to_string()
+    } else {
+        PROMPT.replace("the user's Windows PC", "the user's Linux PC (X11 desktop)")
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn find_claude() -> Option<PathBuf> {
+    let c = config::text("claude_path");
+    if !c.is_empty() {
+        return Some(c.into());
+    }
+    let mut dirs: Vec<PathBuf> = vec![PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/bin")];
+    dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    dirs.iter().map(|d| d.join("claude")).find(|p| p.is_file())
+}
+
+#[cfg(windows)]
 fn find_claude() -> Option<PathBuf> {
     let c = config::text("claude_path");
     if !c.is_empty() {
@@ -206,9 +227,10 @@ impl Brain {
     }
 
     fn start(&self, s: &mut State) -> Result<Proc, String> {
+        #[cfg(windows)]
         use std::os::windows::process::CommandExt;
         let exe = find_claude().ok_or("Claude Code is not installed")?;
-        let dive = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("dive.exe");
+        let dive = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(if cfg!(windows) { "dive.exe" } else { "dive" });
         if !dive.exists() {
             return Err("dive.exe is missing, and without it I cannot use the computer. Windows Defender has removed it before: look in Windows Security, Protection history.".into());
         }
@@ -216,17 +238,18 @@ impl Brain {
         let mut c = Command::new(exe);
         c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose"])
             .args(["--model", &config::text("model"), "--effort", &config::text("effort")])
-            .args(["--system-prompt", PROMPT])
+            .args(["--system-prompt", &prompt()])
             .args(["--strict-mcp-config", "--mcp-config", &mcp.to_string()])
             .args(["--setting-sources="])
             .args(["--tools", "Read,Write,Edit,WebSearch,WebFetch"])
             .args(["--allowedTools", "mcp__updraft__act,mcp__updraft__look,Read,Write,Edit,WebSearch,WebFetch"])
             .args(["--no-session-persistence", "--disable-slash-commands"])
-            .current_dir(std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into()))
+            .current_dir(std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_else(|_| if cfg!(windows) { "C:\\".into() } else { "/".into() }))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .creation_flags(0x0800_0000);
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        c.creation_flags(0x0800_0000);
         for (k, _) in std::env::vars() {
             if k.starts_with("CLAUDE") || k.starts_with("ANTHROPIC") {
                 c.env_remove(&k);
@@ -542,7 +565,7 @@ impl Brain {
     }
 
     /// An app that is just starting takes a moment to show up in the window list.
-    fn window_soon(&self, app: &str, wait: bool) -> Option<windows::Win32::Foundation::HWND> {
+    fn window_soon(&self, app: &str, wait: bool) -> Option<uia::Win> {
         let t = Instant::now();
         loop {
             let w = apps::window_of(app);
@@ -616,7 +639,7 @@ impl Brain {
     }
 
     /// One step of a plain request. False when it did not work out, None when the person stopped it.
-    fn step(&self, step: &Step, front: windows::Win32::Foundation::HWND, browser: Option<windows::Win32::Foundation::HWND>) -> Option<bool> {
+    fn step(&self, step: &Step, front: uia::Win, browser: Option<uia::Win>) -> Option<bool> {
         let script = match step {
             Step::Do(s) => {
                 // Our own typing bar had the keyboard a moment ago; hand it back before pressing anything.
@@ -1058,7 +1081,7 @@ fn complains(t: &str) -> bool {
 
 /// Printed by `dive prompt`, handy when tuning.
 pub fn describe() -> String {
-    format!("{PROMPT}\n\n--- tools ---\n{:#}", mcp::tools())
+    format!("{}\n\n--- tools ---\n{:#}", prompt(), mcp::tools())
 }
 
 #[cfg(test)]

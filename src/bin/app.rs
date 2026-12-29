@@ -10,9 +10,18 @@ use updraft::ui::{self, Event, Hud, Ui};
 use updraft::util::*;
 use updraft::voice::Voice;
 use updraft::{config, gpu, ipc};
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::*;
 
 fn main() {
+    // The overlay places its own windows in real pixels, which only the X11 side of GTK allows.
+    #[cfg(target_os = "linux")]
+    {
+        std::env::set_var("GDK_BACKEND", "x11");
+        std::env::set_var("GDK_SCALE", "1");
+        std::env::set_var("GDK_DPI_SCALE", "1");
+    }
+    #[cfg(windows)]
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -21,6 +30,7 @@ fn main() {
         let _ = c.call(&json!({ "op": "toggle" }));
         return;
     }
+    #[cfg(windows)]
     if hand_over() {
         return;
     }
@@ -32,6 +42,7 @@ fn main() {
     }
 }
 
+#[cfg(windows)]
 /// A program started by another app can be closed along with it: the Claude desktop app ends everything it started
 /// whenever it updates. So unless Windows itself started us, ask Windows to do that and leave.
 fn hand_over() -> bool {
@@ -50,6 +61,7 @@ fn hand_over() -> bool {
     ok
 }
 
+#[cfg(windows)]
 /// File name of the program that started this one, if it is still there.
 fn started_by() -> Option<String> {
     use windows::core::PWSTR;

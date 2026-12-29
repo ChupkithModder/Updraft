@@ -12,8 +12,12 @@ use std::sync::atomic::*;
 use std::sync::mpsc::*;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
+#[cfg(windows)]
 use windows::Win32::System::Com::*;
+#[cfg(target_os = "linux")]
+use crate::uia::Win as HWND;
 
 pub static STOP: AtomicBool = AtomicBool::new(false);
 /// True while the built-in assistant is on a task; keeps the indicator up between tool calls.
@@ -87,6 +91,7 @@ struct Shell {
     out: Receiver<String>,
 }
 
+#[cfg(windows)]
 impl Shell {
     fn new() -> std::io::Result<Self> {
         use std::os::windows::process::CommandExt;
@@ -115,9 +120,42 @@ impl Shell {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl Shell {
+    fn new() -> std::io::Result<Self> {
+        use std::os::unix::process::CommandExt;
+        let mut child = Command::new("bash")
+            .args(["--noprofile", "--norc"])
+            .current_dir(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            // Its own group, so that a command cut off takes its children with it.
+            .process_group(0)
+            .spawn()?;
+        let stdin = child.stdin.take().unwrap();
+        let so = child.stdout.take().unwrap();
+        let (tx, out) = channel();
+        std::thread::spawn(move || {
+            for l in BufReader::new(so).lines() {
+                let Ok(l) = l else { break };
+                if tx.send(l).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self { child, stdin, out })
+    }
+}
+
 impl Drop for Shell {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+        }
         let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -155,11 +193,15 @@ pub fn start(cap: Arc<Capture>, ui: Ui) -> Engine {
     std::thread::Builder::new()
         .name("engine".into())
         .spawn(move || {
+            #[cfg(windows)]
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
-            std::thread::spawn(|| unsafe {
-                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            std::thread::spawn(|| {
+                #[cfg(windows)]
+                unsafe {
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                }
                 apps::build_index();
             });
             let uia = match Uia::new() {
@@ -528,11 +570,28 @@ impl Exec {
         Err(format!("\"{name}\" is not on screen. Visible: {}", near.join(", ")))
     }
 
-    fn mods(m: &[String]) -> Vec<windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY> {
+    fn mods(m: &[String]) -> Vec<input::Key> {
         m.iter().filter_map(|x| input::key_code(x)).collect()
     }
 
     /// The front window should own the spot about to be clicked; another app may be lying over it.
+    #[cfg(target_os = "linux")]
+    fn uncover(&self, x: f32, y: f32) -> Result<(), String> {
+        let f = front();
+        if !frame_of(f).has(x, y) {
+            return Ok(());
+        }
+        if covering(f, x, y).is_some() {
+            apps::raise(f);
+            std::thread::sleep(Duration::from_millis(60));
+            if let Some(h) = covering(f, x, y) {
+                return Err(format!("\"{}\" covers that spot", clip(&title_of(h), 40)));
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
     fn uncover(&self, x: f32, y: f32) -> Result<(), String> {
         use windows::Win32::UI::WindowsAndMessaging::*;
         let f = front();
@@ -583,10 +642,15 @@ impl Exec {
 
     /// Our window, if the person has switched to another one themselves since our last action.
     fn wandered(&self) -> Option<HWND> {
-        use windows::Win32::UI::WindowsAndMessaging::*;
         let (home, at) = self.home?;
         let f = front();
-        let ours = unsafe { !IsWindow(Some(home)).as_bool() || GetWindow(f, GW_OWNER).ok() == Some(home) };
+        #[cfg(target_os = "linux")]
+        let ours = !exists(home) || owner_of(f) == Some(home);
+        #[cfg(windows)]
+        let ours = unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            !IsWindow(Some(home)).as_bool() || GetWindow(f, GW_OWNER).ok() == Some(home)
+        };
         (f != home && !ours && input::tick().wrapping_sub(at) < 180_000 && input::person_since(at)).then_some(home)
     }
 
@@ -951,6 +1015,7 @@ impl Exec {
         let mut last = (String::new(), String::new());
         let mut since = Instant::now();
         // A Store app's frame shows first and swallows keys until the app inside it takes the focus.
+        #[cfg(windows)]
         if class_of(h) == "ApplicationFrameWindow" {
             while t.elapsed().as_millis() < 2500 && !STOP.load(Ordering::SeqCst) {
                 if class_of(keyboard_window(h)) == "Windows.UI.Core.CoreWindow" {
@@ -1027,13 +1092,16 @@ impl Exec {
             let sh = self.shell.as_mut().unwrap();
             while sh.out.try_recv().is_ok() {}
             let b = base64::engine::general_purpose::STANDARD.encode(cmd);
+            #[cfg(target_os = "linux")]
+            let l = format!("{{ eval \"$(echo '{b}' | base64 -d)\"; }} </dev/null 2>&1; printf '\\n#updraft-end#\\n'");
+            #[cfg(windows)]
             let l = format!("try {{ Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b}'))) 2>&1 | Out-String -Width 220 }} catch {{ 'ERROR: ' + $_ }}; '#updraft-end#'");
             if writeln!(sh.stdin, "{l}").and_then(|_| sh.stdin.flush()).is_err() {
                 self.shell = None;
                 if attempt == 0 {
                     continue;
                 }
-                return Err("PowerShell closed".into());
+                return Err("the shell closed".into());
             }
             let t = Instant::now();
             let mut out = String::new();
@@ -1055,12 +1123,12 @@ impl Exec {
                     }
                     Err(_) => {
                         self.shell = None;
-                        return Err(format!("PowerShell exited. Output: {}", clip(&out, 400)));
+                        return Err(format!("the shell exited. Output: {}", clip(&out, 400)));
                     }
                 }
             }
         }
-        Err("PowerShell unavailable".into())
+        Err("no shell available".into())
     }
 }
 

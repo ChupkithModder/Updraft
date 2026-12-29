@@ -313,7 +313,7 @@ struct Loop<'a> {
     seq: u64,
     t: Instant,
     end: Instant,
-    home: windows::Win32::Foundation::HWND,
+    home: crate::uia::Win,
     title: String,
     /// Where we last put the pointer. Found elsewhere, the person has taken it.
     mine: Option<(f32, f32)>,

@@ -61,6 +61,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("unreal", "unreal engine"), ("roblox studio", "roblox studio"),
 ];
 
+#[cfg(windows)]
 const PLACES: &[(&str, &str, &str)] = &[
     ("settings", "ms-settings:", "Settings"), ("windows settings", "ms-settings:", "Settings"), ("bluetooth settings", "ms-settings:bluetooth", "Bluetooth settings"),
     ("display settings", "ms-settings:display", "display settings"), ("sound settings", "ms-settings:sound", "sound settings"),
@@ -68,6 +69,13 @@ const PLACES: &[(&str, &str, &str)] = &[
     ("downloads", "shell:Downloads", "Downloads"), ("downloads folder", "shell:Downloads", "Downloads"), ("documents", "shell:Personal", "Documents"),
     ("documents folder", "shell:Personal", "Documents"), ("pictures", "shell:My Pictures", "Pictures"), ("pictures folder", "shell:My Pictures", "Pictures"),
     ("videos folder", "shell:My Video", "Videos"), ("music folder", "shell:My Music", "Music"), ("recycle bin", "shell:RecycleBinFolder", "Recycle Bin"),
+];
+
+#[cfg(not(windows))]
+const PLACES: &[(&str, &str, &str)] = &[
+    ("downloads", "~/Downloads", "Downloads"), ("downloads folder", "~/Downloads", "Downloads"), ("documents", "~/Documents", "Documents"),
+    ("documents folder", "~/Documents", "Documents"), ("pictures", "~/Pictures", "Pictures"), ("pictures folder", "~/Pictures", "Pictures"),
+    ("videos folder", "~/Videos", "Videos"), ("music folder", "~/Music", "Music"),
 ];
 
 const TLDS: &[&str] = &["com", "org", "net", "io", "dev", "tv", "gg", "ai", "app", "co", "edu", "gov", "uk", "rs", "de", "eu", "me", "info", "xyz"];
@@ -219,7 +227,7 @@ fn single(t: &str, w: &World) -> Option<Plan> {
         "minimize" | "minimize this" | "minimize window" | "minimize this window" | "minimize the window" => return go(Step::Do("window min".into()), "Minimized"),
         "maximize" | "maximize this" | "maximize window" | "maximize this window" | "maximize the window" => return go(Step::Do("window max".into()), "Maximized"),
         "close window" | "close this window" | "close the window" => return go(Step::Do("window close".into()), "Window closed"),
-        "show desktop" | "show the desktop" | "show me the desktop" | "minimize everything" | "minimize all windows" => return go(keys("win+d"), "Desktop"),
+        "show desktop" | "show the desktop" | "show me the desktop" | "minimize everything" | "minimize all windows" => return go(keys(if cfg!(windows) { "win+d" } else { "ctrl+alt+d" }), "Desktop"),
         "volume up" | "turn up the volume" | "turn the volume up" | "turn it up" | "louder" => return go(keys("volumeup*5"), "Volume up"),
         "volume down" | "turn down the volume" | "turn the volume down" | "turn it down" | "quieter" => return go(keys("volumedown*5"), "Volume down"),
         "next song" | "next track" | "skip song" | "skip this song" | "skip the song" => return go(keys("nexttrack"), "Next song"),
@@ -232,7 +240,7 @@ fn single(t: &str, w: &World) -> Option<Plan> {
         "scroll up" | "scroll up a bit" | "scroll up a little" => return go(Step::Do("scroll up 5".into()), "Scrolled up"),
         "scroll to the top" | "go to the top" | "scroll all the way up" => return go(keys("ctrl+home"), "Top"),
         "scroll to the bottom" | "go to the bottom" | "scroll all the way down" => return go(keys("ctrl+end"), "Bottom"),
-        "take a screenshot" | "screenshot" | "take a screenshot of my screen" | "take a screenshot of the screen" => return go(keys("win+printscreen"), "Saved in Pictures, Screenshots"),
+        "take a screenshot" | "screenshot" | "take a screenshot of my screen" | "take a screenshot of the screen" => return go(keys(if cfg!(windows) { "win+printscreen" } else { "printscreen" }), if cfg!(windows) { "Saved in Pictures, Screenshots" } else { "Screenshot" }),
         "what time is it" | "what's the time" | "whats the time" | "what is the time" | "tell me the time" => return go(Step::Clock, ""),
         "what day is it" | "what day is it today" | "what's the date" | "whats the date" | "what is the date" | "what's today's date" | "what is today's date" | "what's the date today" => return go(Step::Today, ""),
         _ => {}
@@ -311,6 +319,7 @@ mod tests {
         assert_eq!(step("open youtube"), Some(Step::Do("open https://www.youtube.com".into())));
         assert_eq!(step("go to news.ycombinator.com"), Some(Step::Do("open https://news.ycombinator.com".into())));
         assert_eq!(step("search google for best c++ books"), Some(Step::Do("open https://www.google.com/search?q=best+c%2B%2B+books".into())));
+        #[cfg(windows)]
         assert_eq!(step("open bluetooth settings"), Some(Step::Do("open ms-settings:bluetooth".into())));
         assert_eq!(step("switch to discord"), Some(Step::Switch("Discord".into())));
         assert_eq!(step("Go to Google Chrome."), app("Google Chrome"));
