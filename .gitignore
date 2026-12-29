@@ -1,0 +1,5 @@
+target/
+*.log
+config.json
+__pycache__/
+lessons.md

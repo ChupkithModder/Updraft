@@ -1,0 +1,33 @@
+<!doctype html><meta charset=utf-8><title>Updraft bench games</title>
+<style>body{margin:0;font:16px Segoe UI;background:#f4f1ec}#a{position:absolute;left:40px;top:70px;width:1100px;height:600px;background:#2b87d1;overflow:hidden}
+#t{position:absolute;width:64px;height:64px;border-radius:50%;background:radial-gradient(#2b87d1 0 14%,#95c3e8 15% 38%,#2b87d1 39% 56%,#95c3e8 57%)}.row{padding:14px 40px}canvas{position:absolute;left:40px;top:70px}</style>
+<div class=row id=info>-</div><div id=stage></div>
+<script>
+const mode=location.pathname.slice(1).replace('game-',''), S={mode,hits:0,miss:0,log:[]}, $=x=>document.getElementById(x), now=()=>performance.now()
+const post=()=>fetch('/',{method:'POST',body:JSON.stringify(S)}); const say=t=>$('info').textContent=t
+const canvas=(w,h)=>{stage.innerHTML=`<canvas id=c width=${w} height=${h}></canvas>`;return $('c').getContext('2d')}
+if(mode=='aim'){ // thirty targets, each somewhere else as soon as the last one is hit
+  stage.innerHTML='<div id=a><div id=t></div></div>'; let last; const place=()=>{t.style.left=20+Math.random()*1000+'px';t.style.top=20+Math.random()*500+'px'}
+  place(); a.onmousedown=e=>{const r=t.getBoundingClientRect(),d=Math.hypot(e.clientX-r.x-32,e.clientY-r.y-32); if(d<32){if(last)S.log.push(Math.round(now()-last));last=now();S.hits++;if(S.hits>=30){t.remove();say('Finished')}else place()}else S.miss++;say(S.hits+' hits '+S.miss+' misses');post()}}
+if(mode=='moving'){ // one ball that flies about and turns up somewhere else once it is hit
+  const x=canvas(1100,600);let X,Y,vx,vy,p=now();const place=()=>{X=60+Math.random()*980;Y=60+Math.random()*480;const a=Math.random()*6.28,s=300+Math.random()*350;vx=s*Math.cos(a);vy=s*Math.sin(a)};place()
+  c.onmousedown=e=>{if(Math.hypot(e.offsetX-X,e.offsetY-Y)<30){S.hits++;S.log.push(Math.round(now()));place()}else S.miss++;post()}
+  const f=()=>{const t=now(),d=Math.min(.05,(t-p)/1000);p=t;X+=vx*d;Y+=vy*d;if(X<30||X>1070){vx=-vx;X=Math.max(30,Math.min(1070,X))}if(Y<30||Y>570){vy=-vy;Y=Math.max(30,Math.min(570,Y))}x.fillStyle='#1d1f27';x.fillRect(0,0,1100,600);x.fillStyle='#ffd23f';x.beginPath();x.arc(X,Y,30,0,7);x.fill();requestAnimationFrame(f)};f()}
+if(mode=='react'){ // red, then green after a random while: click at once, five times
+  const x=canvas(1100,600);let on=0,n=0;const paint=c=>{x.fillStyle=c;x.fillRect(0,0,1100,600)};const arm=()=>{on=0;paint('#ce2636');setTimeout(()=>{on=now();paint('#4bdb6a')},700+Math.random()*900)};arm()
+  c.onmousedown=()=>{if(!on)S.miss++;else{S.log.push(Math.round(now()-on));S.hits++;if(++n<5)arm();else{on=0;paint('#2b87d1')}}post()}}
+if(mode=='jump'){ // a runner and blocks of different width, coming faster and faster
+  const x=canvas(1100,300);let y=0,v=0,bs=[],next=900,sp=420,p=now(),T0=p,air=0;const jump=()=>{if(y==0){v=880;S.jumps=(S.jumps||0)+1}};onkeydown=e=>{if(e.code=='Space'){e.preventDefault();jump()}};S.ms=0
+  const f=()=>{const t=now(),d=Math.min(.05,(t-p)/1000);p=t;if(t-T0<30000){sp+=9*d;next-=sp*d;if(next<0){bs.push({x:1100,w:22+Math.random()*34,h:34+Math.random()*22,k:0});next=430+Math.random()*420}
+    v-=2600*d;y=Math.max(0,y+v*d);if(y==0&&v<0)v=0;for(const b of bs){b.x-=sp*d;if(!b.k&&b.x<150&&b.x+b.w>110&&y<b.h){b.k=1;S.miss++;S.log.push(Math.round((t-T0)/100)/10);post()}if(!b.k&&b.x+b.w<110){b.k=1;S.hits++;post()}}bs=bs.filter(b=>b.x>-80)}
+    x.fillStyle='#fff';x.fillRect(0,0,1100,300);x.fillStyle='#777';x.fillRect(0,250,1100,2);x.fillStyle='#d97757';x.fillRect(110,250-y-44,40,44);x.fillStyle='#535353';for(const b of bs)x.fillRect(b.x,250-b.h,b.w,b.h);say((t-T0>30000?'Over: ':'')+S.hits+' cleared '+S.miss+' crashed');requestAnimationFrame(f)};f()}
+if(mode=='follow'){ // keep the pointer on a wandering ball
+  const x=canvas(1100,600);let m=[-9,-9],T0=now(),on=0,all=0;onmousemove=e=>m=[e.clientX-40,e.clientY-70];const f=()=>{const t=(now()-T0)/1000,X=550+430*Math.sin(t*1.1),Y=300+210*Math.sin(t*1.7+1);x.fillStyle='#1d1f27';x.fillRect(0,0,1100,600);x.fillStyle='#ffd23f';x.beginPath();x.arc(X,Y,26,0,7);x.fill();all++;if(Math.hypot(m[0]-X,m[1]-Y)<26)on++;if(all%30==0){S.on=on;S.all=all;S.part=Math.round(100*on/all);on=all=0;S.log.push(S.part);post()}requestAnimationFrame(f)};f()}
+if(mode=='turns'){ // your move is drawn at once, the answer comes 1.3 s later; a clock runs outside the board
+  const x=canvas(560,560),q=(i,c)=>{x.fillStyle=c;x.fillRect((i%8)*70,(i>>3)*70,70,70)};for(let i=0;i<64;i++)q(i,(i+(i>>3))%2?'#b58863':'#f0d9b5');setInterval(()=>say('Clock '+new Date().toLocaleTimeString()),250)
+  c.onmousedown=e=>{const i=(e.offsetX/70|0)+8*(e.offsetY/70|0);q(i,'#7b9e52');S.hits++;S.at=Date.now();post();setTimeout(()=>{q(63-i,'#c0392b');S.answer=Date.now();post()},1300)}}
+if(mode=='play'||mode=='lobby'){ // two things called Play: the one in the side menu leaves the page
+  document.title=mode=='play'?'Play Bots - Benchmate':'Lobby - Benchmate'; S.log=[mode]; document.body.innerHTML=`<div style="position:absolute;left:0;top:0;bottom:0;width:150px;background:#262421;color:#fff"><p style="padding:0 18px"><b>Benchmate</b><p><a href="/game-lobby" style="padding:0 18px;color:#fff">Play</a><p><a href="/game-lobby" style="padding:0 18px;color:#fff">Puzzles</a></div>`+(mode=='play'?`<div style="position:absolute;left:180px;top:30px;width:520px;height:520px;background:repeating-conic-gradient(#b58863 0 25%,#f0d9b5 0 50%) 0/130px 130px"></div><div style="position:absolute;left:740px;top:30px;width:340px;height:520px;background:#312e2b;color:#fff;text-align:center"><h2>Play Bots</h2><p>Nelson, 1300<p>Color: White<button id=g style="position:absolute;left:20px;right:20px;bottom:20px;height:60px;font-size:24px;background:#81b64c;color:#fff;border:0;border-radius:8px">Play</button></div>`:`<div style="position:absolute;left:180px;top:30px"><h2>Lobby</h2><p>Play people online. <a href="/game-lobby">New game</a> <a href="/game-lobby">Tournaments</a></div>`)
+  if(mode=='play')g.onclick=()=>{S.log.push('started');g.parentNode.innerHTML='<h2>Game on</h2><p>Your move';post()}}
+post()
+</script>

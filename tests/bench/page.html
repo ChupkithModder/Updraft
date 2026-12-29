@@ -1,0 +1,21 @@
+<!doctype html><meta charset=utf-8><title>Updraft bench</title>
+<style>body{font:17px system-ui;margin:0;padding:120px 60px 40px;background:#f6f4f1;color:#222}fieldset{border:1px solid #ccc;border-radius:10px;margin:0 0 18px;padding:16px}
+input,select,button,textarea{font:inherit;padding:7px 11px;margin:4px}#drop{display:inline-block;width:150px;height:60px;border:2px dashed #999;border-radius:8px;text-align:center;line-height:60px}
+#chip{display:inline-block;background:#d97757;color:#fff;padding:10px 16px;border-radius:8px;user-select:none;cursor:grab}#menu{position:absolute;background:#fff;border:1px solid #bbb;display:none;padding:6px}#menu button{display:block;border:0;background:none;width:100%;text-align:left}
+.tiny{font-size:10px;padding:1px 4px}#list{height:120px;overflow:auto;border:1px solid #ccc;width:280px}canvas{border:1px solid #ccc}</style>
+<fieldset><label>Name <input id=name aria-label="Name"></label><label>Email <input id=email aria-label="Email"></label><label>Color <select id=color aria-label="Color"><option>Red<option>Green<option>Blue</select></label>
+<label><input type=checkbox id=agree>I agree</label><button id=submit>Submit form</button><button id=late style="display:none">Continue</button></fieldset>
+<fieldset><textarea id=body aria-label="Message" rows=4 cols=50></textarea><button id=mb>More options</button><span id=menu><button>Rename</button><button>Duplicate</button><button>Archive item</button></span>
+<button class=tiny>a1</button><button class=tiny>a2</button><button class=tiny>a3</button><button class=tiny>a4</button></fieldset>
+<fieldset><span id=chip>Drag me</span> &nbsp;&nbsp;&nbsp; <span id=drop>Drop zone</span> <canvas id=c width=240 height=60></canvas></fieldset>
+<fieldset><div id=list></div></fieldset>
+<script>
+const log=[],$=i=>document.getElementById(i),t0=performance.now();function L(k,v){log.push([k,v,Math.round(performance.now()-t0)]);document.title='Updraft bench';fetch('/log',{method:'POST',body:JSON.stringify({log,name:$('name').value,email:$('email').value,color:$('color').value,agree:$('agree').checked,body:$('body').value})})}
+for(const i of['name','email','body'])$(i).addEventListener('input',e=>L('input',i));for(const i of['color','agree'])$(i).addEventListener('change',e=>L('change',i));
+$('submit').onclick=()=>{L('click','submit');setTimeout(()=>{$('late').style.display='inline'},700)};$('late').onclick=()=>L('click','continue');
+$('mb').onclick=()=>{L('click','more');$('menu').style.display='inline-block'};document.querySelectorAll('#menu button').forEach(b=>b.onclick=()=>{L('menu',b.textContent);$('menu').style.display='none'});
+document.querySelectorAll('.tiny').forEach(b=>b.onclick=()=>L('tiny',b.textContent));
+let d=null;$('chip').onpointerdown=e=>{d=1;e.preventDefault()};onpointerup=e=>{if(d&&document.elementFromPoint(e.clientX,e.clientY)==$('drop'))L('drop','ok');d=null};
+for(let i=1;i<=60;i++){const r=document.createElement('div');r.textContent='Row number '+i;r.onclick=()=>L('row',i);$('list').append(r)}
+const x=$('c').getContext('2d');x.font='20px Arial';x.fillText('Canvas button',50,37);L('ready');$('c').onclick=e=>L('canvas',[e.offsetX,e.offsetY]);
+</script>
