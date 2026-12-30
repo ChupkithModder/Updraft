@@ -1,6 +1,8 @@
 #![allow(clippy::too_many_arguments, clippy::missing_safety_doc)]
 #[cfg_attr(target_os = "linux", path = "linux/apps.rs")]
 pub mod apps;
+pub mod agent;
+pub mod provider;
 pub mod brain;
 #[cfg_attr(target_os = "linux", path = "linux/capture.rs")]
 pub mod capture;

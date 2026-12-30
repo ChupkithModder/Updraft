@@ -6,7 +6,7 @@ use crate::engine::{Engine, Req, ASKING, CARDS, EARLY, HANDS, HEARD, JOB, LEARNE
 use crate::script::{self, Act, Tap};
 use crate::ui::{read_ms, Hud, Ui};
 use crate::util::*;
-use crate::{config, input, job, lessons, mcp};
+use crate::{config, input, job, lessons, mcp, provider};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -204,7 +204,7 @@ fn prompt() -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn find_claude() -> Option<PathBuf> {
+pub fn find_claude() -> Option<PathBuf> {
     let c = config::text("claude_path");
     if !c.is_empty() {
         return Some(c.into());
@@ -215,7 +215,7 @@ fn find_claude() -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-fn find_claude() -> Option<PathBuf> {
+pub fn find_claude() -> Option<PathBuf> {
     let c = config::text("claude_path");
     if !c.is_empty() {
         return Some(c.into());
@@ -227,7 +227,14 @@ fn find_claude() -> Option<PathBuf> {
 
 /// The claude program, with nothing of the environment that could make it behave differently or use an API key.
 pub fn command() -> Result<Command, String> {
-    let mut c = Command::new(find_claude().ok_or("Claude Code is not installed")?);
+    let mut c = if provider::other() {
+        // Another model: `dive agent` takes the same arguments and lines as Claude Code.
+        let mut c = Command::new(std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(if cfg!(windows) { "dive.exe" } else { "dive" }));
+        c.arg("agent");
+        c
+    } else {
+        Command::new(find_claude().ok_or("Claude Code is not installed")?)
+    };
     let (home, root) = if cfg!(windows) { ("USERPROFILE", "C:\\") } else { ("HOME", "/") };
     c.current_dir(std::env::var(home).unwrap_or_else(|_| root.into())).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -320,7 +327,11 @@ impl Brain {
                 log(format!("claude stderr: {}", clip(&l, 300)));
             }
         });
-        log(format!("claude started ({})", config::text("model")));
+        if provider::other() {
+            log(format!("agent started ({})", config::text("api_model")));
+        } else {
+            log(format!("claude started ({})", config::text("model")));
+        }
         Ok(Proc { child, stdin, gen, born: Instant::now() })
     }
 
@@ -919,7 +930,9 @@ impl Brain {
         *self.last.lock().unwrap() = json!({ "error": why });
         self.ui.cursor_off();
         let low = why.to_lowercase();
-        let msg = if low.contains("auth") || low.contains("log in") || low.contains("login") || low.contains("oauth") {
+        let msg = if provider::other() {
+            format!("That did not work: {}\nRun  dive setup  to check the model settings.", clip(why, 220))
+        } else if low.contains("auth") || low.contains("log in") || low.contains("login") || low.contains("oauth") {
             "Claude Code is signed out. Open a terminal, run  claude auth login  and try again.".to_string()
         } else {
             format!("That did not work: {}", clip(why, 220))

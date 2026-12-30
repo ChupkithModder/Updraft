@@ -1,7 +1,7 @@
 # Updraft
 
 Claude on your desktop: its own glowing cursor, notes beside your windows, and native-speed computer use.
-Runs on your Claude Code sign-in. No API key.
+Runs on your Claude Code sign-in, no API key needed. Other models work with a key: see [Other models](#other-models).
 
 ## Use
 
@@ -50,6 +50,18 @@ Claude asks with Allow / No before it sends something to people, pays, or delete
 `dive mcp` is an MCP server with two tools, `act` and `look`:
 
     claude mcp add --scope user updraft -- "%USERPROFILE%\Desktop\Updraft\target\release\dive.exe" mcp
+
+## Other models
+
+The setup page opens on the first start, and again with `dive setup`. There you keep Claude on your Claude Code sign-in, or give an API key for another model: OpenCode Go, OpenRouter, OpenAI, DeepSeek, Ollama, or any other OpenAI-compatible address.
+
+- The key is kept in `api_key` beside `config.json` (readable only by you on Linux), and is sent only to the service it was saved for.
+- Pick a model that can see pictures and use tools. Without pictures it works from labels and on-screen text only.
+- What is on your screen goes to that service. Read its terms; some plans are meant for coding tools only.
+- Web search and Claude Code's file tools are only there with Claude; `run` still works.
+- `wait until` uses the same model as everything else.
+
+The settings behind it are `provider` (`claude` or `api`), `api_base`, `api_model`, `api_vision` and `api_key_file`.
 
 ## Command line
 

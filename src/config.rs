@@ -31,6 +31,13 @@ fn defaults() -> Value {
         "scale": 0.0,
         "show_in_recordings": false,
         "voice_model": "small.en",
+        "setup_done": false,
+        "provider": "claude",
+        "api_base": "",
+        "api_model": "",
+        "api_vision": true,
+        "api_key_file": "",
+        "api_key_for": "",
         "keep_listening": true,
         "confirm_risky": true,
         "claude_path": "",
@@ -73,6 +80,13 @@ pub fn set(k: &str, val: Value) {
         v[k] = val;
         let _ = std::fs::write(home().join("config.json"), serde_json::to_string_pretty(&*v).unwrap_or_default());
     }
+}
+
+/// Show the setup page, a program of its own beside this one.
+pub fn open_setup() -> std::io::Result<()> {
+    let exe = std::env::current_exe()?.with_file_name(if cfg!(windows) { "updraft-setup.exe" } else { "updraft-setup" });
+    std::process::Command::new(exe).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?;
+    Ok(())
 }
 
 /// Seconds multiplier for pointer travel. Smaller is quicker.
