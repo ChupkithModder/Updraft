@@ -36,6 +36,7 @@ fn defaults() -> Value {
         "api_base": "",
         "api_model": "",
         "api_vision": true,
+        "api_thinking": true,
         "api_key_file": "",
         "api_key_for": "",
         "keep_listening": true,

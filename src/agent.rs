@@ -171,6 +171,16 @@ impl Reply {
     }
 }
 
+/// Say in the request how much to think. Services differ, so `refused` moves on to the next way of saying it.
+fn thinking(body: &mut Value, think: bool, effort: &str, refused: u8) {
+    match (think, refused) {
+        (true, 0) if !effort.is_empty() => body["reasoning_effort"] = json!(effort),
+        (false, 0) => body["thinking"] = json!({ "type": "disabled" }),
+        (false, 1) => body["reasoning_effort"] = json!("none"),
+        _ => {}
+    }
+}
+
 struct Agent {
     rx: Receiver<Ev>,
     tx: Sender<Ev>,
@@ -183,8 +193,9 @@ struct Agent {
     model: String,
     vision: bool,
     effort: String,
-    /// The service turned the thinking level down once.
-    no_effort: bool,
+    think: bool,
+    /// How many ways of saying how much to think the service has turned down.
+    refused: u8,
     session: String,
     tokens: u64,
     n: u64,
@@ -227,9 +238,7 @@ impl Agent {
         if let Some((_, t)) = &self.tools {
             body["tools"] = t.clone();
         }
-        if !self.no_effort && !self.effort.is_empty() {
-            body["reasoning_effort"] = json!(self.effort);
-        }
+        thinking(&mut body, self.think, &self.effort, self.refused);
         let (tx, n, url, key, session) = (self.tx.clone(), self.n, format!("{}/chat/completions", self.base), self.key.clone(), self.session.clone());
         std::thread::spawn(move || {
             let r = stream(&url, &key, &session, body.to_string(), &|v| tx.send(Ev::Chunk(n, v)).is_ok());
@@ -252,8 +261,9 @@ impl Agent {
                     Ok(Ev::Chunk(n, v)) if n == self.n => reply.take(&v, self.tokens).into_iter().for_each(event),
                     Ok(Ev::End(n, r)) if n == self.n => match r {
                         Ok(()) => break,
-                        Err(e) if !self.no_effort && e.contains("effort") => {
-                            self.no_effort = true;
+                        // There are two ways of asking for no thinking, and one for a level.
+                        Err(e) if self.refused < if self.think { 1 } else { 2 } && e.contains("answered 400") => {
+                            self.refused += 1;
                             continue 'again;
                         }
                         Err(e) => return done("error_during_execution", &e, true, rounds),
@@ -435,7 +445,8 @@ pub fn serve(args: Vec<String>) {
         model: config::text("api_model"),
         vision,
         effort: arg(&args, "--effort").unwrap_or_default(),
-        no_effort: false,
+        think: config::get("api_thinking").as_bool() != Some(false),
+        refused: 0,
         session: format!("updraft-{}-{}", std::process::id(), std::time::UNIX_EPOCH.elapsed().map(|d| d.as_nanos()).unwrap_or(0)),
         tokens: 0,
         n: 0,
@@ -483,6 +494,19 @@ mod tests {
         assert_eq!(second[0]["delta"]["partial_json"], "\\nlook\"}");
         assert_eq!(r.calls[0].args, "{\"script\": \"say Hi\\nlook\"}");
         assert_eq!(r.message()["tool_calls"][0]["id"], "c1");
+    }
+
+    #[test]
+    fn asks_for_no_thinking_two_ways() {
+        let say = |think, refused| {
+            let mut b = json!({});
+            thinking(&mut b, think, "low", refused);
+            b
+        };
+        assert_eq!(say(true, 0), json!({ "reasoning_effort": "low" }));
+        assert_eq!(say(false, 0), json!({ "thinking": { "type": "disabled" } }));
+        assert_eq!(say(false, 1), json!({ "reasoning_effort": "none" }));
+        assert_eq!((say(true, 1), say(false, 2)), (json!({}), json!({})));
     }
 
     #[test]

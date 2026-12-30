@@ -1010,7 +1010,7 @@ impl Brain {
                                             s.main_care = false;
                                         }
                                     }
-                                    if (l0 == "careful" || l0 == "careful deep") && config::text("careful_effort") != "off" {
+                                    if (l0 == "careful" || l0 == "careful deep") && config::text("careful_effort") != "off" && !(provider::other() && config::get("api_thinking").as_bool() == Some(false)) {
                                         let mut s = self.st.lock().unwrap();
                                         if s.care == Care::Off {
                                             s.care = Care::Asked;

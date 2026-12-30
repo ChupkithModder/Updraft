@@ -61,7 +61,7 @@ The setup page opens on the first start, and again with `dive setup`. There you 
 - Web search and Claude Code's file tools are only there with Claude; `run` still works.
 - `wait until` uses the same model as everything else.
 
-The settings behind it are `provider` (`claude` or `api`), `api_base`, `api_model`, `api_vision` and `api_key_file`.
+The settings behind it are `provider` (`claude` or `api`), `api_base`, `api_model`, `api_vision`, `api_thinking` (`false` turns thinking off, for quicker replies) and `api_key_file`.
 
 ## Command line
 

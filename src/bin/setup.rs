@@ -24,6 +24,7 @@ struct App {
     key: String,
     model: String,
     vision: bool,
+    thinking: bool,
     models: Vec<Model>,
     claude_model: String,
     claude: String,
@@ -77,6 +78,7 @@ impl App {
             key: String::new(),
             model: config::text("api_model"),
             vision: config::get("api_vision").as_bool() != Some(false),
+            thinking: config::get("api_thinking").as_bool() != Some(false),
             models: vec![],
             claude_model: or("model", "claude-sonnet-5-6"),
             claude: "Looking for Claude Code…".into(),
@@ -127,6 +129,7 @@ impl App {
             "api_base": self.base.trim(),
             "api_model": self.model.trim(),
             "api_vision": self.vision,
+            "api_thinking": self.thinking,
             "hotkey": self.hotkey.trim(),
             "cursor": self.cursor,
             "keep_listening": self.keep_listening,
@@ -200,6 +203,7 @@ impl App {
             });
         }
         ui.checkbox(&mut self.vision, "This model can see pictures (needed for games and anything without labels)");
+        ui.checkbox(&mut self.thinking, "Let it think before acting (slower, may do better on hard tasks)");
         if ui.add_enabled(!self.busy && !self.model.is_empty(), egui::Button::new("Test")).clicked() {
             let (b, k, m) = (self.base.clone(), self.key_for_base(), self.model.clone());
             self.work(ctx, move || Msg::Test(provider::test(&b, &k, &m)));
