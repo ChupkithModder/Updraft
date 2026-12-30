@@ -43,7 +43,7 @@ For anything too quick for a reply, Claude hands over to a reflex: click whateve
 
 Ask it to playtest a game or an app and it plays with timed key presses, watches short films of what happens, and collects what it finds in a report with a picture for each finding (`playtests/`). It repeats a problem before it reports it, and corrects a finding that turns out to be something else.
 
-Claude asks with Allow / No before it sends something to people, pays, or deletes for good. It never types passwords.
+Every shell command (`run`) waits for you to click Allow, with the command shown in full. Claude is also told to ask with Allow / No before it sends something to people, pays, or deletes for good, and never to type passwords; those two are instructions to the model, not a lock. A model can still open a terminal window and type into it.
 
 ## Inside Claude Code
 

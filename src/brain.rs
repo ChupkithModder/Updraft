@@ -2,7 +2,7 @@
 //! API keys are deliberately removed from its environment.
 use crate::quick::{self, Step, World};
 use crate::{apps, uia};
-use crate::engine::{Engine, Req, ASKING, CARDS, EARLY, HANDS, HEARD, JOB, LEARNED, MAIN, REVIEW, SAID, SPOKE, SPOKEN, STOP, TASK, TROUBLE};
+use crate::engine::{Engine, Req, ASKING, COMMAND_ASKED, CARDS, EARLY, HANDS, HEARD, JOB, LEARNED, MAIN, REVIEW, SAID, SPOKE, SPOKEN, STOP, TASK, TROUBLE};
 use crate::script::{self, Act, Tap};
 use crate::ui::{read_ms, Hud, Ui};
 use crate::util::*;
@@ -518,6 +518,9 @@ impl Brain {
                     return self.stop();
                 }
                 if let Some(yes) = yes_or_no(&text).filter(|_| ASKING.load(Ordering::SeqCst)) {
+                    if yes && COMMAND_ASKED.load(Ordering::SeqCst) {
+                        return log("a command is only allowed by clicking Allow");
+                    }
                     *SPOKEN.lock().unwrap() = Some(yes);
                     return log(format!("answered by saying so: {yes}"));
                 }

@@ -60,6 +60,23 @@ fn is_toggle(kind: &str) -> bool {
 }
 
 /// Something has to end right now: the job itself, or just what is running.
+/// The question on screen is about a shell command. Only a click may allow one: a "yeah" in the room must not.
+pub static COMMAND_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// What fits on a card. A longer command is not run, since nobody could see what they were allowing.
+const SHOWN_CHARS: usize = 1000;
+const SHOWN_LINES: usize = 20;
+
+/// A command as it goes on the card: every character in sight, and nothing read as markup.
+fn on_card(cmd: &str) -> Result<String, String> {
+    if cmd.chars().count() > SHOWN_CHARS || cmd.trim().lines().count() > SHOWN_LINES {
+        return Err(format!("this command is too long to show the user, who has to allow it. Split it into commands of at most {SHOWN_LINES} lines and {SHOWN_CHARS} characters"));
+    }
+    let hidden = |c: char| (c.is_control() && c != '\n' && c != '\t') || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
+    let seen: String = cmd.trim().chars().map(|c| if hidden(c) { '\u{fffd}' } else if c == '`' { '\u{2cb}' } else { c }).collect();
+    Ok(seen.lines().map(|l| format!("$ {}", l.replace("**", "*\u{200a}*"))).collect::<Vec<_>>().join("\n"))
+}
+
 fn cut() -> bool {
     STOP.load(Ordering::SeqCst) || SAID.load(Ordering::SeqCst)
 }
@@ -1616,8 +1633,26 @@ impl Exec {
         Ok(None)
     }
 
+    /// Every shell command waits for the person's Allow. There is no setting that turns this off.
+    fn allow(&mut self, cmd: &str) -> Result<(), String> {
+        let card = on_card(cmd)?;
+        self.ui.fresh();
+        self.ui.note(card, Rect::default(), 2, Rect::default(), "orange".into());
+        COMMAND_ASKED.store(true, Ordering::SeqCst);
+        let yes = self.ui.confirm("Run this command?", cut);
+        COMMAND_ASKED.store(false, Ordering::SeqCst);
+        self.ui.fresh();
+        log(format!("command {}: {}", if yes { "allowed" } else { "refused" }, clip(cmd, SHOWN_CHARS)));
+        match yes {
+            true => Ok(()),
+            false if cut() => Err("stopped".into()),
+            false => Err("the user did not allow this command. Do not do it another way; ask what they want instead".into()),
+        }
+    }
+
     fn run(&mut self, cmd: &str) -> Result<String, String> {
         use base64::Engine as _;
+        self.allow(cmd)?;
         for attempt in 0..2 {
             if self.shell.is_none() {
                 self.shell = Some(Shell::new().map_err(|e| e.to_string())?);
@@ -1685,5 +1720,17 @@ mod tests {
         assert!(a("Play Chess Online Against the Computer - Chess.com", "Play Chess Online Against the Computer - Chess.com - Google Chrome") > 0.95);
         assert!(a("(3) lofi hip hop radio - YouTube - Google Chrome", "Play Chess Online - Chess.com - Google Chrome") < 0.2);
         assert_eq!(a("", "New Tab - Google Chrome"), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::on_card;
+
+    #[test]
+    fn a_command_is_shown_as_it_is() {
+        assert_eq!(on_card("# note\n- x `id` a**b").unwrap(), "$ # note\n$ - x \u{2cb}id\u{2cb} a*\u{200a}*b");
+        assert_eq!(on_card("ls\r\u{202e}rm").unwrap(), "$ ls\u{fffd}\u{fffd}rm");
+        assert!(on_card(&"a".repeat(1001)).is_err() && on_card(&"ls\n".repeat(21)).is_err());
     }
 }
