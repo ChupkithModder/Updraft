@@ -383,6 +383,14 @@ pub fn parse(line: &str) -> Result<Act, String> {
             }
             let what = b.strip_prefix("for ").unwrap_or(b);
             if let Some(r) = what.strip_prefix("until ").map(str::trim).filter(|r| !r.starts_with(['"', '\u{201c}'])) {
+                // "wait until 8s" means a pause of that long. There is nothing on a screen to watch for.
+                let bare = r.strip_suffix("ms").or_else(|| r.strip_suffix('s')).or_else(|| r.strip_suffix('m')).unwrap_or(r);
+                if bare.parse::<f32>().is_ok() {
+                    let (n, unit) = (r[..bare.len()].parse::<f32>().unwrap_or(0.0), &r[bare.len()..]);
+                    // A large number without a unit is milliseconds, as in `wait 500`.
+                    let ms = n * match unit { "ms" => 1.0, "m" => 60_000.0, "" if n > 60.0 => 1.0, _ => 1000.0 };
+                    return Ok(Act::WaitMs((ms as u64).min(60_000)));
+                }
                 // The last word may be how long to wait at most.
                 let (what, secs) = match r.rsplit_once(' ') {
                     Some((w, n)) if n.starts_with(|c: char| c.is_ascii_digit()) => match (n.strip_suffix('m').and_then(|m| m.parse::<f32>().ok()), n.trim_end_matches('s').parse::<f32>()) {
@@ -652,6 +660,10 @@ mod tests {
         assert_eq!(parse("note: plain"), Ok(Act::Note { place: Place::Auto, text: "plain".into(), tint: "".into() }));
         assert_eq!(parse("note[green] \"Send\": press this"), Ok(Act::Note { place: Place::By(Target::Name("Send".into(), 1)), text: "press this".into(), tint: "green".into() }));
         assert_eq!(parse("wait 300ms"), Ok(Act::WaitMs(300)));
+        assert_eq!(parse("wait until 8s"), Ok(Act::WaitMs(8000)));
+        assert_eq!(parse("wait until 2"), Ok(Act::WaitMs(2000)));
+        assert_eq!(parse("wait until 1m"), Ok(Act::WaitMs(60_000)));
+        assert_eq!(parse("wait until 500"), Ok(Act::WaitMs(500)));
         assert_eq!(parse("wait 2"), Ok(Act::WaitMs(2000)));
         assert_eq!(parse("wait 1.5s"), Ok(Act::WaitMs(1500)));
         assert_eq!(parse("wait gone \"Loading\" 20"), Ok(Act::WaitText { text: "Loading".into(), gone: true, secs: 20.0 }));
