@@ -1,7 +1,7 @@
 # Updraft
 
 Claude on your desktop: its own glowing cursor, notes beside your windows, and native-speed computer use.
-Runs on your Claude Code sign-in. No API key.
+Runs on your Claude Code sign-in, no API key needed. Other models work with a key: see [Other models](#other-models).
 
 ## Use
 
@@ -43,13 +43,25 @@ For anything too quick for a reply, Claude hands over to a reflex: click whateve
 
 Ask it to playtest a game or an app and it plays with timed key presses, watches short films of what happens, and collects what it finds in a report with a picture for each finding (`playtests/`). It repeats a problem before it reports it, and corrects a finding that turns out to be something else.
 
-Claude asks with Allow / No before it sends something to people, pays, or deletes for good. It never types passwords.
+Every shell command (`run`) waits for you to click Allow, with the command shown in full. Claude is also told to ask with Allow / No before it sends something to people, pays, or deletes for good, and never to type passwords; those two are instructions to the model, not a lock. A model can still open a terminal window and type into it.
 
 ## Inside Claude Code
 
 `dive mcp` is an MCP server with two tools, `act` and `look`:
 
     claude mcp add --scope user updraft -- "%USERPROFILE%\Desktop\Updraft\target\release\dive.exe" mcp
+
+## Other models
+
+The setup page opens on the first start, and again with `dive setup`. There you keep Claude on your Claude Code sign-in, or give an API key for another model: OpenCode Go, OpenRouter, OpenAI, DeepSeek, Ollama, or any other OpenAI-compatible address.
+
+- The key is kept in `api_key` beside `config.json` (readable only by you on Linux), and is sent only to the service it was saved for.
+- Pick a model that can see pictures and use tools. Without pictures it works from labels and on-screen text only.
+- What is on your screen goes to that service. Read its terms; some plans are meant for coding tools only.
+- Web search and Claude Code's file tools are only there with Claude; `run` still works.
+- `wait until` uses the same model as everything else.
+
+The settings behind it are `provider` (`claude` or `api`), `api_base`, `api_model`, `api_vision`, `api_thinking` (`false` turns thinking off, for quicker replies) and `api_key_file`.
 
 ## Command line
 

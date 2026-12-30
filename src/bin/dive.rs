@@ -3,6 +3,7 @@ use std::io::Read;
 use updraft::ipc::Client;
 
 const USAGE: &str = "dive mcp                     MCP server for Claude Code
+dive setup                   open the setup page
 dive do \"SCRIPT\" [full|list|none]   run actions (use - to read the script from stdin)
 dive look [FILE.jpg]         describe the screen, optionally saving the screenshot
 dive ask \"TASK\"              hand a task to Claude and wait for it
@@ -16,6 +17,15 @@ fn main() {
     let g = |i: usize| a.get(i).cloned().unwrap_or_default();
     match g(0).as_str() {
         "mcp" => return updraft::mcp::serve(),
+        // Started by the app itself when another model than Claude is chosen.
+        "agent" => return updraft::agent::serve(a),
+        "setup" => {
+            if let Err(e) = updraft::config::open_setup() {
+                eprintln!("The setup page did not start: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
         "prompt" => return println!("{}", updraft::brain::describe()),
         "" | "help" | "-h" | "--help" => return println!("{USAGE}"),
         _ => {}

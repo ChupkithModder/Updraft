@@ -21,6 +21,8 @@ base64 = "0.22"
 jpeg-encoder = { version = "0.6", features = ["simd"] }
 fast_image_resize = "5"
 png = "0.17"
+ureq = "3"
+eframe = { version = "0.32", default-features = false, features = ["glow", "default_fonts", "x11"] }
 [target.'cfg(windows)'.dependencies]
 windows-numerics = "0.3"
 windows-collections = "0.3"
@@ -51,6 +53,10 @@ pangocairo = "0.18"
 libc = "0.2"
 arboard = { version = "3", default-features = false }
 serde = "1"
+
+[[bin]]
+name = "updraft-setup"
+path = "src/bin/setup.rs"
 
 [profile.release]
 opt-level = 3

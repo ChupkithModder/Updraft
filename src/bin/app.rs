@@ -149,6 +149,14 @@ fn go() -> Res<()> {
                 b.restart();
                 json!({ "ok": true })
             }
+            // Several settings at once, from the setup page.
+            "settings" => {
+                for (k, x) in v["values"].as_object().into_iter().flatten() {
+                    config::set(k, x.clone());
+                }
+                b.restart();
+                json!({ "ok": true })
+            }
             "set" => {
                 config::set(&s("key"), v["value"].clone());
                 b.restart();
@@ -196,6 +204,11 @@ fn go() -> Res<()> {
         }
     }))?;
     brain.warm();
+    if !config::flag("setup_done") {
+        if let Err(e) = config::open_setup() {
+            log(format!("setup page: {e}"));
+        }
+    }
     log("ready");
     let r = th.join().unwrap_or(Ok(()));
     brain.shutdown();
